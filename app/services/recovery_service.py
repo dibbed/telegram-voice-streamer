@@ -16,7 +16,7 @@ from app.config.settings import settings
 from app.database.engine import async_session
 from app.database.models import PlaybackState
 from app.utils.diagnostic_logging import create_logged_task
-from app.utils.media_sources import resolve_media_source_for_playback
+from app.utils.media_sources import is_permanently_invalid_playback_source, resolve_media_source_for_playback
 
 logger = logging.getLogger(__name__)
 
@@ -207,9 +207,7 @@ async def _run_recovery(call_py) -> None:
                 )
                 if ok:
                     recovered += 1
-                elif await resolve_media_source_for_playback(
-                    source, chat_id=state.chat_id,
-                ) is None:
+                elif is_permanently_invalid_playback_source(source):
                     logger.warning(
                         "Recovery: dropped unsafe persisted source for chat %s",
                         state.chat_id,

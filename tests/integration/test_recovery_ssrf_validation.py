@@ -92,7 +92,7 @@ async def test_recovery_blocks_unsafe_urls_without_join(url: str):
 
 
 @pytest.mark.asyncio
-async def test_recovery_blocks_redirect_to_private_target():
+async def test_recovery_preserves_ambiguous_redirect_failure_without_streaming():
     from app.services.recovery_service import _run_recovery
 
     state = _playback_state(-3003, "https://example.com/redirect.mp3")
@@ -113,7 +113,7 @@ async def test_recovery_blocks_redirect_to_private_target():
         await _run_recovery(MagicMock())
 
     join_mock.assert_awaited_once()
-    clear_mock.assert_awaited_once_with(-3003)
+    clear_mock.assert_not_awaited()
 
 
 @pytest.mark.asyncio

@@ -7,7 +7,7 @@ from weakref import WeakValueDictionary
 from sqlalchemy import delete, func, select, text, update
 
 from app.database.engine import async_session
-from app.database.models import Playlist
+from app.database.models import Playlist, PlaybackState
 
 
 _local_queue_locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
@@ -100,6 +100,35 @@ async def remove_from_queue(chat_id: int, position: int) -> None:
 async def clear_queue(chat_id: int) -> None:
     async with _queue_write(chat_id) as session:
         await session.execute(delete(Playlist).where(Playlist.chat_id == chat_id))
+
+
+async def acknowledge_head(chat_id: int, expected_id: int, *, playback: dict | None = None) -> bool:
+    """Consume only the exact waiting item observed by the caller.
+
+    A concurrently removed/replaced head must never consume its successor.
+    Caller acknowledges after the transport has accepted playback.
+    """
+    async with _queue_write(chat_id) as session:
+        stmt = select(Playlist).where(Playlist.chat_id == chat_id).order_by(
+            Playlist.position.asc(), Playlist.id.asc()
+        ).limit(1)
+        head = (await session.execute(stmt)).scalar_one_or_none()
+        if head is None or head.id != expected_id:
+            return False
+        if playback is not None:
+            state = await session.get(PlaybackState, chat_id)
+            if state is None:
+                session.add(PlaybackState(chat_id=chat_id, **playback))
+            else:
+                for key, value in playback.items():
+                    setattr(state, key, value)
+        position = head.position
+        await session.delete(head)
+        await session.flush()
+        await session.execute(update(Playlist).where(
+            Playlist.chat_id == chat_id, Playlist.position > position
+        ).values(position=Playlist.position - 1))
+        return True
 
 
 async def advance_queue(chat_id: int) -> Playlist | None:

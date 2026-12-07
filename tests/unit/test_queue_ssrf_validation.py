@@ -90,6 +90,7 @@ def _queue_item(
     title: str = "Track",
 ):
     return SimpleNamespace(
+        id=1,
         stream_url=stream_url,
         file_path=file_path,
         media_type="audio",
@@ -109,7 +110,8 @@ async def test_play_next_plays_public_https_queue_item():
 
     with (
         patch("app.services.call_service._resolve_call_py", AsyncMock(return_value=call_py)),
-        patch("app.services.call_service.playlist_repo.advance_queue", AsyncMock(return_value=safe_item)),
+        patch("app.services.call_service.playlist_repo.acknowledge_head", AsyncMock(return_value=True)),
+        patch("app.services.call_service.playlist_repo.get_current", AsyncMock(return_value=safe_item)),
         patch(
             "app.services.call_service.resolve_media_source_for_playback",
             AsyncMock(return_value=safe_url),
@@ -136,8 +138,9 @@ async def test_play_next_blocks_localhost_without_streaming():
     bad_item = _queue_item(stream_url="http://127.0.0.1:8080/a.mp3", title="Bad")
 
     with (
+        patch("app.services.call_service.playlist_repo.acknowledge_head", AsyncMock(return_value=True)),
         patch(
-            "app.services.call_service.playlist_repo.advance_queue",
+            "app.services.call_service.playlist_repo.get_current",
             AsyncMock(side_effect=[bad_item, None]),
         ),
         patch("app.services.call_service.CallService.leave_voice_chat", AsyncMock(return_value=True)) as leave_mock,
@@ -169,8 +172,9 @@ async def test_play_next_skips_unsafe_then_plays_safe_item():
 
     with (
         patch("app.services.call_service._resolve_call_py", AsyncMock(return_value=call_py)),
+        patch("app.services.call_service.playlist_repo.acknowledge_head", AsyncMock(return_value=True)),
         patch(
-            "app.services.call_service.playlist_repo.advance_queue",
+            "app.services.call_service.playlist_repo.get_current",
             AsyncMock(side_effect=[bad_item, good_item]),
         ),
         patch(
@@ -211,7 +215,8 @@ async def test_play_next_trusted_local_file_still_works(tmp_path, monkeypatch):
 
     with (
         patch("app.services.call_service._resolve_call_py", AsyncMock(return_value=call_py)),
-        patch("app.services.call_service.playlist_repo.advance_queue", AsyncMock(return_value=item)),
+        patch("app.services.call_service.playlist_repo.acknowledge_head", AsyncMock(return_value=True)),
+        patch("app.services.call_service.playlist_repo.get_current", AsyncMock(return_value=item)),
         patch(
             "app.services.call_service.resolve_media_source_for_playback",
             AsyncMock(return_value=str(local_file)),
@@ -246,8 +251,9 @@ async def test_play_next_unsafe_local_path_not_streamed(tmp_path, monkeypatch):
     item = _queue_item(file_path=str(outside))
 
     with (
+        patch("app.services.call_service.playlist_repo.acknowledge_head", AsyncMock(return_value=True)),
         patch(
-            "app.services.call_service.playlist_repo.advance_queue",
+            "app.services.call_service.playlist_repo.get_current",
             AsyncMock(side_effect=[item, None]),
         ),
         patch("app.services.call_service.CallService.leave_voice_chat", AsyncMock(return_value=True)),
@@ -276,7 +282,7 @@ async def test_prefetch_calls_redirect_validation_for_http_queue_url():
         patch("app.services.media_service.MediaService.download_audio", AsyncMock(return_value=None)),
         patch("app.services.transcode_pool.pre_transcode", AsyncMock()) as pre_tc,
     ):
-        mock_pr.get_queue = AsyncMock(return_value=[item0, item1])
+        mock_pr.get_queue = AsyncMock(return_value=[item1])
         await _prefetch_next(-2006)
 
     resolve_mock.assert_awaited_once()
@@ -296,7 +302,7 @@ async def test_prefetch_blocks_private_url_before_download():
         patch("app.services.media_service.MediaService.download_audio", new_callable=AsyncMock) as download_audio,
         patch("app.services.transcode_pool.pre_transcode", new_callable=AsyncMock) as pre_transcode,
     ):
-        mock_pr.get_queue = AsyncMock(return_value=[item0, item1])
+        mock_pr.get_queue = AsyncMock(return_value=[item1])
         await _prefetch_next(-2007)
 
     assert -2007 not in _prefetch_cache

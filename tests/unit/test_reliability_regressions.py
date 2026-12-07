@@ -258,3 +258,63 @@ async def test_runtime_requests_shutdown_when_database_lease_is_lost(monkeypatch
     monkeypatch.setattr(guard, "_request_shutdown", shutdown)
     await asyncio.wait_for(guard._renew_redis_lease(), 1)
     shutdown.assert_called_once_with("database lease check failed")
+
+@pytest.mark.asyncio
+async def test_queue_transport_failure_preserves_waiting_head(monkeypatch):
+    from app.services import call_service as cs
+    from app.utils import voice_stack
+    chat = -990100010
+    head = SimpleNamespace(id=12, title="waiting", stream_url="https://93.184.216.34/a.opus",
+                           file_path=None, media_type="audio", duration_seconds=10, added_by=1)
+    voice = SimpleNamespace()
+    monkeypatch.setattr(cs, "_resolve_call_py", AsyncMock(return_value=voice))
+    monkeypatch.setattr(cs, "_active_calls", {})
+    monkeypatch.setattr(cs, "_repeat_states", {})
+    monkeypatch.setattr(cs.playlist_repo, "get_current", AsyncMock(return_value=head))
+    ack = AsyncMock(return_value=True)
+    monkeypatch.setattr(cs.playlist_repo, "acknowledge_head", ack)
+    monkeypatch.setattr(cs, "resolve_media_source_for_playback", AsyncMock(return_value=head.stream_url))
+    monkeypatch.setattr(cs, "normalize_media_source", lambda s: s)
+    monkeypatch.setattr(cs, "_maybe_quarantine_helper", AsyncMock())
+    monkeypatch.setattr(cs, "_trigger_prefetch", MagicMock())
+    monkeypatch.setattr(voice_stack, "build_audio_stream", MagicMock(return_value=object()))
+    change = AsyncMock(side_effect=ConnectionError("transport offline"))
+    monkeypatch.setattr(voice_stack, "vc_change_stream", change)
+    from app.services import transcode_pool, media_capability_service, media_event_service
+    monkeypatch.setattr(transcode_pool, "pre_transcode", AsyncMock(return_value=head.stream_url))
+    monkeypatch.setattr(media_capability_service, "is_media_feature_allowed", AsyncMock(return_value=True))
+    monkeypatch.setattr(media_event_service, "track_media_play", AsyncMock())
+    assert not await cs.CallService.play_next(voice, chat)
+    ack.assert_not_awaited()
+    change.side_effect = None
+    assert await cs.CallService.play_next(voice, chat)
+    ack.assert_awaited_once()
+    assert ack.await_args.args == (chat, 12)
+    assert ack.await_args.kwargs["playback"]["title"] == "waiting"
+
+
+@pytest.mark.asyncio
+async def test_pending_queue_ack_does_not_consume_successor(monkeypatch):
+    from app.services import call_service as cs
+    chat = -990100011
+    monkeypatch.setattr(cs, "_active_calls", {chat: {"source": "synthetic", "pending_queue_ack": 1}})
+    ack = AsyncMock(side_effect=ConnectionError("db offline"))
+    monkeypatch.setattr(cs.playlist_repo, "acknowledge_head", ack)
+    assert not await cs._acknowledge_started_item(chat)
+    assert cs._active_calls[chat]["pending_queue_ack"] == 1
+    ack.side_effect = None
+    ack.return_value = True
+    assert await cs._acknowledge_started_item(chat)
+    assert "pending_queue_ack" not in cs._active_calls[chat]
+    assert all(c.args == (chat, 1) for c in ack.await_args_list)
+
+
+@pytest.mark.parametrize("source,permanent", [
+    ("http://127.0.0.1/a.mp3", True),
+    ("https://example.com/a.mp3", False),
+    ("https://user:password@example.com/a.mp3", True),
+    ("ftp://example.com/a.mp3", True),
+])
+def test_permanent_source_classification_without_network(source, permanent):
+    from app.utils.media_sources import is_permanently_invalid_playback_source
+    assert is_permanently_invalid_playback_source(source) is permanent

@@ -353,6 +353,37 @@ def normalize_media_source(source: str | None) -> str | None:
     return str(trusted_path) if trusted_path is not None else None
 
 
+def is_permanently_invalid_playback_source(source: str | None) -> bool:
+    """Classify only deterministic policy violations; never treat DNS failure as proof.
+
+    Redirect or network failures remain ambiguous. This helper is NOT a
+    playback authorization check; the redirect-aware validator is still mandatory.
+    """
+    if not source or not str(source).strip():
+        return True
+    raw = str(source).strip()
+    try:
+        if is_http_url(raw):
+            parsed = urlparse(raw)
+            if parsed.username is not None or parsed.password is not None:
+                return True
+            if any(ch.isspace() for ch in raw) or not parsed.hostname or not _is_safe_hostname(parsed.hostname):
+                return True
+            _ = parsed.port
+            try:
+                ip = ipaddress.ip_address(parsed.hostname.strip("[]"))
+            except ValueError:
+                return False
+            return not _is_public_ip(ip)
+        if urlparse(raw).scheme and not Path(raw).is_absolute():
+            return True
+        return not _is_under_trusted_root(Path(raw).expanduser().resolve(strict=False))
+    except (OSError, RuntimeError):
+        return False
+    except ValueError:
+        return True
+
+
 async def resolve_media_source_for_playback(
     source: str | None,
     *,
