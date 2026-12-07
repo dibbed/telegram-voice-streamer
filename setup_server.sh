@@ -534,6 +534,7 @@ Restart=on-failure
 RestartSec=15
 TimeoutStopSec=45
 KillSignal=SIGTERM
+KillMode=control-group
 LimitNOFILE=100000
 LimitNPROC=32768
 StandardOutput=journal
@@ -577,6 +578,10 @@ case "\${1:-status}" in
     stop) sudo systemctl stop "\$UNIT" ;;
     logs) sudo journalctl -u "\$UNIT" -f ;;
     migrate)
+        if sudo systemctl is-active --quiet "\$UNIT"; then
+            echo "Stop \$UNIT before migration" >&2
+            exit 1
+        fi
         cd "\$ROOT/app"
         sudo -u ${SERVICE_USER@Q} env MUSICBOT_ENV_FILE="\$ENV_FILE" \
             PYTHONPATH="\$ROOT" "\$VENV/bin/alembic" upgrade head
@@ -587,7 +592,7 @@ case "\${1:-status}" in
         db_url="\$(env_value DATABASE_URL | sed 's/+asyncpg//')"
         output="\$BACKUPS/\${INSTANCE}_manual_\${stamp}.sql.gz"
         sudo -u ${SERVICE_USER@Q} bash -c \
-            'pg_dump "\$1" | gzip -9 > "\$2"' _ "\$db_url" "\$output"
+            'set -euo pipefail; umask 077; tmp=\$(mktemp "\$2.part.XXXXXX"); trap '\\''rm -f -- "\$tmp"'\\'' EXIT; pg_dump "\$1" | gzip -9 > "\$tmp"; gzip -t "\$tmp"; test -s "\$tmp"; ln -- "\$tmp" "\$2"' _ "\$db_url" "\$output"
         ;;
     restore)
         [[ \$# -eq 2 && -f "\$2" ]] || {
@@ -600,7 +605,7 @@ case "\${1:-status}" in
         }
         db_url="\$(env_value DATABASE_URL | sed 's/+asyncpg//')"
         sudo -u ${SERVICE_USER@Q} bash -c \
-            'gzip -dc "\$1" | psql "\$2"' _ "\$2" "\$db_url"
+            'set -euo pipefail; gzip -t "\$1"; gzip -dc "\$1" | psql -X -v ON_ERROR_STOP=1 --single-transaction "\$2"' _ "\$2" "\$db_url"
         ;;
     upgrade)
         release="\${2:-\$ROOT}"

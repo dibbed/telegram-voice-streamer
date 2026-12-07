@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from functools import wraps
+from weakref import WeakValueDictionary
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -15,6 +17,7 @@ from app.utils.media_sources import (
     cleanup_temp_playback_local_source,
     ensure_trusted_local_media_path,
     is_http_url,
+    is_permanently_invalid_playback_source,
     normalize_media_source,
     resolve_media_source_for_playback,
 )
@@ -139,6 +142,35 @@ _playback_speed_states: dict[int, int] = {}
 _playback_speed_locks: dict[int, asyncio.Lock] = {}
 _join_progress_guard = asyncio.Lock()
 _join_in_progress: set[int] = set()
+_transition_locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
+_transition_owners: dict[int, asyncio.Task] = {}
+
+
+def _serialize_transition(*, wait: bool = False):
+    """Coalesce overlapping advances and serialize explicit stop.
+
+    Nested calls by the owning task are safe. This is local to the single
+    runtime owner, not distributed fencing.
+    """
+    def decorate(method):
+        @wraps(method)
+        async def wrapped(call_py, chat_id, *args, **kwargs):
+            task = asyncio.current_task()
+            if _transition_owners.get(chat_id) is task:
+                return await method(call_py, chat_id, *args, **kwargs)
+            lock = _transition_locks.setdefault(chat_id, asyncio.Lock())
+            if not wait and lock.locked():
+                if method.__name__ == "join_voice_chat":
+                    return _set_join_failure("playback_cmd.already_playing")
+                return False
+            async with lock:
+                _transition_owners[chat_id] = task
+                try:
+                    return await method(call_py, chat_id, *args, **kwargs)
+                finally:
+                    _transition_owners.pop(chat_id, None)
+        return wrapped
+    return decorate
 
 
 @dataclass(frozen=True)
@@ -531,6 +563,7 @@ class CallService:
         return key
 
     @staticmethod
+    @_serialize_transition()
     async def join_voice_chat(
         call_py,
         chat_id: int,
@@ -547,6 +580,7 @@ class CallService:
         resume_from_seconds: int = 0,
         resume_paused: bool = False,
         duration_seconds: int = 0,
+        queue_item_id: int | None = None,
     ) -> bool:
         helper_id: int | None = None
         call_active = False
@@ -714,9 +748,13 @@ class CallService:
             }
             call_active = True
 
-            await _save_playback_state(
-                chat_id, media_type, source, is_paused=resume_paused,
-            )
+            if queue_item_id is not None:
+                _active_calls[chat_id]["pending_queue_ack"] = queue_item_id
+                await _acknowledge_started_item(chat_id)
+            else:
+                await _save_playback_state(
+                    chat_id, media_type, source, is_paused=resume_paused,
+                )
 
             from app.services.seek_tracker import start_seek_tracker
             await start_seek_tracker(chat_id, initial_seek=applied_seek)
@@ -774,13 +812,9 @@ class CallService:
             await _release_join_slot(chat_id)
 
     @staticmethod
+    @_serialize_transition(wait=True)
     async def leave_voice_chat(call_py, chat_id: int) -> bool:
         _clear_leave_failure()
-
-        from app.services.seek_tracker import stop_seek_tracker
-        stop_seek_tracker(chat_id)
-
-        _cancel_prefetch(chat_id)
 
         from app.utils.voice_stack import vc_leave
 
@@ -801,6 +835,9 @@ class CallService:
             logger.exception("leave_voice_chat failed for %s", chat_id)
             return _set_leave_failure("playback_cmd.failed")
 
+        from app.services.seek_tracker import stop_seek_tracker
+        stop_seek_tracker(chat_id)
+        _cancel_prefetch(chat_id)
         call_data = _active_calls.pop(chat_id, None)
         source = call_data.get("source") if call_data else None
         speed_source = (
@@ -1215,6 +1252,7 @@ class CallService:
             )
 
     @staticmethod
+    @_serialize_transition()
     async def play_next(call_py, chat_id: int) -> bool:
         active_call_py = await _resolve_call_py(chat_id, fallback=call_py)
         if active_call_py is None:
@@ -1258,32 +1296,17 @@ class CallService:
                 except Exception:
                     logger.debug("Repeat replay failed for %s, falling through", chat_id)
 
-        current_call = _active_calls.get(chat_id)
-        if current_call:
-            current_source = normalize_media_source(current_call.get("source"))
-            current_media_type = str(current_call.get("media_type", "audio"))
-            if current_source:
-                history = _playback_history.setdefault(chat_id, [])
-                history.append(
-                    {
-                        "source": current_source,
-                        "media_type": current_media_type,
-                        "title": current_call.get("title"),
-                        "requester_id": current_call.get("requester_id"),
-                        "duration_seconds": current_call.get("duration_seconds"),
-                        "playback_feature": current_call.get("playback_feature"),
-                    }
-                )
-                if len(history) > 20:
-                    del history[:-20]
-
+        # A previous transport success may have outlived a DB outage.
+        # Never skip another item until its acknowledgment is reconciled.
+        if not await _acknowledge_started_item(chat_id):
+            return False
         _cancel_prefetch(chat_id)
 
         next_item = None
         source = None
         existing_helper_id = (_active_calls.get(chat_id) or {}).get("helper_id")
         for _ in range(_MAX_UNSAFE_QUEUE_SKIPS):
-            next_item = await playlist_repo.advance_queue(chat_id)
+            next_item = await playlist_repo.get_current(chat_id)
             if next_item is None:
                 await CallService.leave_voice_chat(active_call_py, chat_id)
                 return False
@@ -1298,15 +1321,22 @@ class CallService:
                     chat_id,
                     (title or "unknown")[:40],
                 )
+                if not await playlist_repo.acknowledge_head(chat_id, next_item.id):
+                    return False
                 continue
 
             source = await resolve_media_source_for_playback(raw_source, chat_id=chat_id)
             if source is None:
                 logger.warning(
-                    "Skipping unsafe queued item for chat %s (title=%s)",
+                    "Queued source unavailable or rejected for chat %s",
                     chat_id,
-                    (title or "unknown")[:40],
                 )
+                if not is_permanently_invalid_playback_source(raw_source):
+                    # An ambiguous network/redirect failure is not grounds to
+                    # delete the item. The next request can retry safely.
+                    return False
+                if not await playlist_repo.acknowledge_head(chat_id, next_item.id):
+                    return False
                 continue
 
             from app.services.media_capability_service import (
@@ -1324,6 +1354,8 @@ class CallService:
                     queue_media_type,
                     chat_id,
                 )
+                if not await playlist_repo.acknowledge_head(chat_id, next_item.id):
+                    return False
                 continue
             break
         else:
@@ -1334,13 +1366,6 @@ class CallService:
             )
             await CallService.leave_voice_chat(active_call_py, chat_id)
             return False
-
-        proc = _ffmpeg_processes.pop(chat_id, None)
-        if proc is not None:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
 
         stream_url = getattr(next_item, "stream_url", None)
         file_path = getattr(next_item, "file_path", None)
@@ -1360,7 +1385,6 @@ class CallService:
             tc_source = normalize_media_source(tc_source)
             if tc_source is None:
                 logger.warning("Rejected unsafe transcoded queued media source for chat %s", chat_id)
-                await CallService.leave_voice_chat(active_call_py, chat_id)
                 return False
 
         try:
@@ -1372,10 +1396,28 @@ class CallService:
                 stream = build_audio_stream(tc_source, log_failures=True)
 
             if stream is None:
-                await CallService.leave_voice_chat(active_call_py, chat_id)
                 return False
 
             await vc_change_stream(active_call_py, chat_id, stream)
+
+            current_call = _active_calls.get(chat_id)
+            if current_call:
+                current_source = normalize_media_source(current_call.get("source"))
+                current_media_type = str(current_call.get("media_type", "audio"))
+                if current_source:
+                    history = _playback_history.setdefault(chat_id, [])
+                    history.append(
+                        {
+                            "source": current_source,
+                            "media_type": current_media_type,
+                            "title": current_call.get("title"),
+                            "requester_id": current_call.get("requester_id"),
+                            "duration_seconds": current_call.get("duration_seconds"),
+                            "playback_feature": current_call.get("playback_feature"),
+                        }
+                    )
+                    if len(history) > 20:
+                        del history[:-20]
 
             _reset_playback_speed_state(chat_id, source=source, cleanup_previous=True)
             source_url = _source_url_for_speed(
@@ -1403,30 +1445,30 @@ class CallService:
                 "is_paused": False,
             }
 
-            await _save_playback_state(
-                chat_id, media_type, source,
-                is_paused=False, title=title,
-            )
-
-            _trigger_prefetch(chat_id)
+            _active_calls[chat_id]["pending_queue_ack"] = next_item.id
+            if await _acknowledge_started_item(chat_id):
+                _trigger_prefetch(chat_id)
 
             from app.services.media_event_service import track_media_play
 
-            await track_media_play(
-                stream_url or file_path or source,
-                media_type=media_type,
-                chat_id=chat_id,
-                title=title,
-            )
+            try:
+                await track_media_play(
+                    stream_url or file_path or source,
+                    media_type=media_type,
+                    chat_id=chat_id,
+                    title=title,
+                )
+            except Exception:
+                logger.warning("Queue playback succeeded but media event tracking failed chat=%s", chat_id)
 
             return True
         except Exception as exc:
-            logger.exception("Failed to play next for %s", chat_id)
+            logger.warning("Failed to play next for %s (%s); queue retained", chat_id, type(exc).__name__)
             await _maybe_quarantine_helper(chat_id, exc)
-            await CallService.leave_voice_chat(active_call_py, chat_id)
             return False
 
     @staticmethod
+    @_serialize_transition()
     async def play_previous(call_py, chat_id: int) -> bool:
         """Play the previous item from in-memory playback history.
 
@@ -1557,13 +1599,46 @@ class CallService:
         await _remove_playback_state(chat_id)
 
 
+async def _acknowledge_started_item(chat_id: int) -> bool:
+    """Reconcile an accepted stream with its waiting row without deleting another row."""
+    active = _active_calls.get(chat_id) or {}
+    pending = active.get("pending_queue_ack")
+    if pending is None:
+        return True
+    try:
+        values = {
+            "media_type": active.get("media_type", "audio"),
+            "source": active.get("source"),
+            "title": active.get("title"),
+            "is_paused": bool(active.get("is_paused")),
+            "duration_sec": max(0, int(active.get("duration_seconds") or 0)),
+            "seek_sec": _playback_position_seconds(chat_id),
+            "last_update_at": datetime.now(timezone.utc),
+        }
+        if not await playlist_repo.acknowledge_head(chat_id, pending, playback=values):
+            # An operator may have removed the row. If it is absent, do not
+            # consume the successor; if it is still queued, require reconciliation.
+            if any(item.id == pending for item in await playlist_repo.get_queue(chat_id)):
+                return False
+            if not await _save_playback_state(
+                chat_id, values["media_type"], values["source"],
+                is_paused=values["is_paused"], title=values["title"],
+            ):
+                return False
+    except Exception as exc:
+        logger.warning("Queue acknowledgment deferred chat=%s (%s)", chat_id, type(exc).__name__)
+        return False
+    active.pop("pending_queue_ack", None)
+    return True
+
+
 async def _save_playback_state(
     chat_id: int,
     media_type: str,
     source: str,
     is_paused: bool,
     title: str | None = None,
-) -> None:
+) -> bool:
     try:
         from sqlalchemy import select as sa_select
 
@@ -1573,27 +1648,30 @@ async def _save_playback_state(
                 result = await session.execute(stmt)
                 state = result.scalar_one_or_none()
 
+                active = _active_calls.get(chat_id) or {}
+                values = {
+                    "media_type": media_type,
+                    "source": source,
+                    "title": title if title is not None else active.get("title"),
+                    "is_paused": is_paused,
+                    "duration_sec": max(0, int(active.get("duration_seconds") or 0)),
+                    "seek_sec": max(0, int(active.get("position_base_seconds") or 0)),
+                    "last_update_at": datetime.now(timezone.utc),
+                }
                 if state is None:
-                    state = PlaybackState(
-                        chat_id=chat_id,
-                        media_type=media_type,
-                        source=source,
-                        title=title,
-                        is_paused=is_paused,
-                    )
+                    state = PlaybackState(chat_id=chat_id, **values)
                     session.add(state)
                 else:
-                    state.media_type = media_type
-                    state.source = source
-                    state.is_paused = is_paused
-                    if title is not None:
-                        state.title = title
+                    for key, value in values.items():
+                        setattr(state, key, value)
+        return True
     except Exception as exc:
         logger.warning(
             "Failed to save playback state for chat %s (%s)",
             chat_id,
             type(exc).__name__,
         )
+        return False
 
 
 async def _update_playback_pause(chat_id: int, is_paused: bool) -> None:
@@ -1652,9 +1730,9 @@ async def _prefetch_next(chat_id: int) -> None:
     """Download and transcode the next queue item in the background."""
     try:
         items = await playlist_repo.get_queue(chat_id)
-        if len(items) < 2:
+        if not items:
             return
-        next_item = items[1]
+        next_item = items[0]
         raw_source = next_item.stream_url or next_item.file_path
         if raw_source is None:
             return

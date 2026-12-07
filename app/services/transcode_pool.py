@@ -1,9 +1,9 @@
 """P2: Pre-transcode worker pool for RAM reduction.
 
 Pre-transcodes media to pytgcalls-optimal format before streaming.
-When pytgcalls receives an already-transcoded Opus/AAC file, its
-internal FFmpeg does cheap packet passthrough instead of full decode →
-encode, cutting per-stream RSS from ~47 MB to ~12 MB.
+The optimization is intended to reduce repeated encoding work. Its actual
+CPU and memory impact depends on the voice stack and media; no live-call
+resource savings are claimed without measurements.
 
 A bounded asyncio.Semaphore limits concurrent transcodes to
 ``TRANSCODE_POOL_SIZE`` (default 4) workers.
@@ -13,7 +13,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import os
 from pathlib import Path
+from uuid import uuid4
+from weakref import WeakValueDictionary
 
 from app.config.settings import settings
 from app.utils.media_sources import (
@@ -25,6 +28,7 @@ from app.utils.media_sources import (
 logger = logging.getLogger(__name__)
 
 _pool_sem: asyncio.Semaphore | None = None
+_output_locks: WeakValueDictionary[Path, asyncio.Lock] = WeakValueDictionary()
 
 
 def _get_pool() -> asyncio.Semaphore:
@@ -120,6 +124,77 @@ def _ffmpeg_decimal(value: float) -> str:
     return f"{value:.4f}".rstrip("0").rstrip(".")
 
 
+async def _kill_and_reap(proc: asyncio.subprocess.Process) -> None:
+    """Kill a child we own and wait for it before releasing capacity."""
+    try:
+        proc.kill()
+    except ProcessLookupError:
+        pass
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=10)
+    except asyncio.TimeoutError:
+        logger.error("FFmpeg did not reap within the cleanup deadline")
+
+
+async def _run_transcode(cmd: list[str], out_path: Path, timeout: int) -> str | None:
+    """Publish only a complete output. Serialize writers for the same path."""
+    lock = _output_locks.setdefault(out_path, asyncio.Lock())
+    async with lock:
+        if out_path.is_symlink():
+            logger.warning("Rejected symlink transcode output")
+            return None
+        if out_path.exists():
+            cached = ensure_trusted_local_media_path(out_path)
+            if cached is None:
+                return None
+            if cached.stat().st_size > 0:
+                return str(cached)
+
+        # Same directory and extension: FFmpeg infers the container format,
+        # and os.replace publishes the finished file atomically.
+        temporary = out_path.with_name(f".{out_path.stem}.{uuid4().hex}.part{out_path.suffix}")
+        async with _get_pool():
+            proc = None
+            spawn = asyncio.create_task(asyncio.create_subprocess_exec(
+                *cmd[:-1], str(temporary),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            ))
+            try:
+                # A cancellation during process creation must not lose ownership
+                # of a process which has already started in the OS.
+                proc = await asyncio.shield(spawn)
+                if await asyncio.wait_for(proc.wait(), timeout=timeout) != 0:
+                    return None
+                trusted = ensure_trusted_local_media_path(temporary)
+                if trusted is None or trusted.stat().st_size == 0:
+                    return None
+                os.replace(trusted, out_path)
+                return str(out_path)
+            except asyncio.CancelledError:
+                if proc is None:
+                    try:
+                        proc = await spawn
+                    except OSError:
+                        pass
+                if proc is not None:
+                    await _kill_and_reap(proc)
+                raise
+            except asyncio.TimeoutError:
+                logger.warning("FFmpeg transcode timed out")
+                if proc is not None:
+                    await _kill_and_reap(proc)
+                return None
+            except OSError as exc:
+                logger.warning("FFmpeg transcode failed (%s)", type(exc).__name__)
+                if proc is not None and proc.returncode is None:
+                    await _kill_and_reap(proc)
+                return None
+            finally:
+                _safe_unlink(temporary)
+
+
 async def pre_transcode(source: str, media_type: str = "audio") -> str:
     """Transcode ``source`` to an optimized format. Returns path to
     the transcoded file.  If transcoding fails or the source is a URL,
@@ -145,44 +220,8 @@ async def pre_transcode(source: str, media_type: str = "audio") -> str:
         ff_args = _AUDIO_ARGS
 
     out_path = src.with_suffix(out_ext)
-    if out_path.exists() or out_path.is_symlink():
-        trusted_out_path = ensure_trusted_local_media_path(out_path)
-        if trusted_out_path is None:
-            logger.warning("Rejected untrusted transcode output path")
-            return source
-        if trusted_out_path.stat().st_size > 0:
-            return str(trusted_out_path)
-
-    sem = _get_pool()
-    async with sem:
-        cmd = ["ffmpeg", "-y", "-i", str(src), *ff_args, str(out_path)]
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-        except OSError as exc:
-            logger.warning("Could not start FFmpeg (%s); using original media", type(exc).__name__)
-            return source
-        try:
-            returncode = await asyncio.wait_for(proc.wait(), timeout=120)
-            if returncode != 0:
-                logger.warning("Transcode failed (rc=%d) for %s, using original", returncode, src.name)
-                _safe_unlink(out_path)
-                return source
-            logger.debug("Transcoded %s → %s (%.1f MB)",
-                         src.name, out_path.name,
-                         out_path.stat().st_size / 1024 / 1024)
-            return str(out_path)
-        except asyncio.TimeoutError:
-            logger.warning("Transcode timed out for %s", src.name)
-            try:
-                proc.kill()  # type: ignore[union-attr]
-            except ProcessLookupError:
-                pass
-            _safe_unlink(out_path)
-            return source
+    cmd = ["ffmpeg", "-y", "-i", str(src), *ff_args, str(out_path)]
+    return await _run_transcode(cmd, out_path, timeout=120) or source
 
 
 async def pre_transcode_speed(
@@ -222,91 +261,54 @@ async def pre_transcode_speed(
         start_at_seconds=start_at_seconds,
         equalizer=eq_name,
     )
-    if out_path.exists() or out_path.is_symlink():
-        trusted_out_path = ensure_trusted_local_media_path(out_path)
-        if trusted_out_path is None:
-            logger.warning("Rejected untrusted speed output path")
-            return None
-        if trusted_out_path.stat().st_size > 0:
-            return str(trusted_out_path)
-
-    sem = _get_pool()
-    async with sem:
-        speed = _speed_decimal(speed_percent)
-        input_args = ["-ss", str(start_at_seconds)] if start_at_seconds > 0 else []
-        audio_chain = ",".join(
-            part
-            for part in (f"atempo={speed}" if speed_percent != 100 else "", eq_filter)
-            if part
-        )
-        if media_type == "video":
-            if speed_percent == 100 and not eq_filter:
-                cmd = [
-                    "ffmpeg",
-                    "-y",
-                    *input_args,
-                    "-i",
-                    str(src),
-                    *_VIDEO_ARGS,
-                    str(out_path),
-                ]
-            else:
-                pts_factor = _ffmpeg_decimal(100 / speed_percent)
-                cmd = [
-                    "ffmpeg",
-                    "-y",
-                    *input_args,
-                    "-i",
-                    str(src),
-                    "-filter_complex",
-                    f"[0:v]setpts={pts_factor}*PTS[v];[0:a]{audio_chain or 'anull'}[a]",
-                    "-map",
-                    "[v]",
-                    "-map",
-                    "[a]",
-                    *_SPEED_VIDEO_ARGS,
-                    str(out_path),
-                ]
-        else:
+    speed = _speed_decimal(speed_percent)
+    input_args = ["-ss", str(start_at_seconds)] if start_at_seconds > 0 else []
+    audio_chain = ",".join(
+        part
+        for part in (f"atempo={speed}" if speed_percent != 100 else "", eq_filter)
+        if part
+    )
+    if media_type == "video":
+        if speed_percent == 100 and not eq_filter:
             cmd = [
                 "ffmpeg",
                 "-y",
                 *input_args,
                 "-i",
                 str(src),
+                *_VIDEO_ARGS,
+                str(out_path),
             ]
-            if audio_chain:
-                cmd.extend(["-filter:a", audio_chain])
-            cmd.extend([*_SPEED_AUDIO_ARGS, str(out_path)])
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            timeout = 300 if media_type == "video" else 120
-            returncode = await asyncio.wait_for(proc.wait(), timeout=timeout)
-            if returncode != 0:
-                logger.warning("Speed transcode failed (rc=%d) for %s", returncode, src.name)
-                _safe_unlink(out_path)
-                return None
-            trusted_out_path = ensure_trusted_local_media_path(out_path)
-            if trusted_out_path is None or trusted_out_path.stat().st_size <= 0:
-                _safe_unlink(out_path)
-                return None
-            return str(trusted_out_path)
-        except asyncio.TimeoutError:
-            logger.warning("Speed transcode timed out for %s", src.name)
-            try:
-                proc.kill()  # type: ignore[union-attr]
-            except ProcessLookupError:
-                pass
-            _safe_unlink(out_path)
-            return None
-        except Exception:
-            logger.debug("Speed transcode error for %s", src.name, exc_info=True)
-            _safe_unlink(out_path)
-            return None
+        else:
+            pts_factor = _ffmpeg_decimal(100 / speed_percent)
+            cmd = [
+                "ffmpeg",
+                "-y",
+                *input_args,
+                "-i",
+                str(src),
+                "-filter_complex",
+                f"[0:v]setpts={pts_factor}*PTS[v];[0:a]{audio_chain or 'anull'}[a]",
+                "-map",
+                "[v]",
+                "-map",
+                "[a]",
+                *_SPEED_VIDEO_ARGS,
+                str(out_path),
+            ]
+    else:
+        cmd = [
+            "ffmpeg",
+            "-y",
+            *input_args,
+            "-i",
+            str(src),
+        ]
+        if audio_chain:
+            cmd.extend(["-filter:a", audio_chain])
+        cmd.extend([*_SPEED_AUDIO_ARGS, str(out_path)])
+    timeout = 300 if media_type == "video" else 120
+    return await _run_transcode(cmd, out_path, timeout=timeout)
 
 
 def _safe_unlink(path: Path) -> None:

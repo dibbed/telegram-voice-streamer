@@ -353,6 +353,8 @@ def register(bot: Client, call_py) -> None:
                 user_id=message.from_user.id if message.from_user else None,
                 event_source=current.stream_url or current.file_path,
                 title=current.title,
+                duration_seconds=int(current.duration_seconds or 0),
+                queue_item_id=current.id,
             )
             if ok:
                 await message.reply(t(_LANG, "playlist_cmd.playing_list"))

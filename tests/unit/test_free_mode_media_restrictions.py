@@ -280,12 +280,14 @@ async def test_play_next_skips_queued_video_in_free_mode():
     from app.services.call_service import CallService
 
     video_item = SimpleNamespace(
+        id=1,
         stream_url="https://example.com/v.mp4",
         file_path=None,
         media_type="video",
         title="Video track",
     )
     audio_item = SimpleNamespace(
+        id=2,
         stream_url="https://example.com/a.mp3",
         file_path=None,
         media_type="audio",
@@ -303,8 +305,9 @@ async def test_play_next_skips_queued_video_in_free_mode():
     with (
         patch("app.services.call_service._repeat_states", {}),
         patch("app.services.call_service._active_calls", {}),
+        patch("app.services.call_service.playlist_repo.acknowledge_head", AsyncMock(return_value=True)),
         patch(
-            "app.services.call_service.playlist_repo.advance_queue",
+            "app.services.call_service.playlist_repo.get_current",
             AsyncMock(side_effect=[video_item, audio_item]),
         ),
         patch(

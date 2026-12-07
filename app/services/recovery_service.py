@@ -16,7 +16,7 @@ from app.config.settings import settings
 from app.database.engine import async_session
 from app.database.models import PlaybackState
 from app.utils.diagnostic_logging import create_logged_task
-from app.utils.media_sources import resolve_media_source_for_playback
+from app.utils.media_sources import is_permanently_invalid_playback_source, resolve_media_source_for_playback
 
 logger = logging.getLogger(__name__)
 
@@ -108,13 +108,30 @@ async def schedule_recovery(call_py) -> None:
     _recovery_task = create_logged_task(_run_recovery(call_py), name="playback_recovery")
 
 
+async def stop_recovery() -> None:
+    global _recovery_task
+    task, _recovery_task = _recovery_task, None
+    if task is not None and not task.done():
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 async def _run_recovery(call_py) -> None:
     from app.services import CallService
 
-    async with async_session() as session:
-        stmt = select(PlaybackState).order_by(PlaybackState.last_update_at.desc())
-        result = await session.execute(stmt)
-        states = list(result.scalars().all())
+    for attempt in range(3):
+        try:
+            async with async_session() as session:
+                stmt = select(PlaybackState).order_by(PlaybackState.last_update_at.desc())
+                result = await session.execute(stmt)
+                states = list(result.scalars().all())
+            break
+        except Exception as exc:
+            logger.warning("Recovery state read failed (%s), attempt %d/3",
+                           type(exc).__name__, attempt + 1)
+            if attempt == 2:
+                return
+            await asyncio.sleep(2 ** attempt)
 
     total = len(states)
     if total == 0:
@@ -137,6 +154,9 @@ async def _run_recovery(call_py) -> None:
 
         async with sem:
             try:
+                if CallService.is_chat_playing(state.chat_id) or CallService.is_chat_joining(state.chat_id):
+                    skipped += 1
+                    continue
                 source = state.source
                 if not source:
                     skipped += 1
@@ -195,9 +215,7 @@ async def _run_recovery(call_py) -> None:
                 )
                 if ok:
                     recovered += 1
-                elif await resolve_media_source_for_playback(
-                    source, chat_id=state.chat_id,
-                ) is None:
+                elif is_permanently_invalid_playback_source(source):
                     logger.warning(
                         "Recovery: dropped unsafe persisted source for chat %s",
                         state.chat_id,

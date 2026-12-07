@@ -123,6 +123,8 @@ async def _run_bot(
                 "Failed to schedule playback recovery — voice features may be degraded"
             )
 
+    endpoints.ready = True
+
     # Graceful shutdown handler
     stop_event = asyncio.Event()
 
@@ -168,6 +170,7 @@ async def _run_bot(
     await stop_event.wait()
 
     # Cleanup
+    endpoints.ready = False
     logger.info("Shutting down...")
     from app.scheduler import scheduler
 
@@ -175,15 +178,17 @@ async def _run_bot(
         scheduler.shutdown(wait=False)
         logger.info("Scheduler stopped")
 
+    from app.services.recovery_service import stop_recovery
+    await stop_recovery()
+
     # Persist active call states before stopping so recovery can resume them
     from app.services.call_service import _active_calls
-    from app.services.seek_tracker import stop_seek_tracker
+    from app.services.seek_tracker import flush_and_stop_active_trackers
 
     active_count = len(_active_calls)
     if active_count:
         logger.info("Persisting {} active call states for recovery...", active_count)
-        for chat_id in list(_active_calls.keys()):
-            stop_seek_tracker(chat_id)
+        await flush_and_stop_active_trackers(persist=not runtime_guard.lease_lost)
 
     if _PYTGCALLS_AVAILABLE:
         try:
@@ -199,11 +204,13 @@ async def _run_bot(
 
 async def main() -> None:
     runtime_guard = InstanceRuntimeGuard(settings)
-    endpoints = OperationalEndpoints(settings)
+    endpoints = OperationalEndpoints(settings, runtime_guard=runtime_guard)
     runtime_guard.prepare_directories()
     runtime_guard.acquire_file_lock()
     try:
         await _run_bot(runtime_guard, endpoints)
+        if runtime_guard.lease_lost:
+            raise RuntimeError("Runtime ownership lost; restart required")
     finally:
         await endpoints.stop()
         await runtime_guard.release()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from dataclasses import dataclass, field
 
 from app.config.settings import Settings
@@ -10,6 +11,8 @@ from app.config.settings import Settings
 @dataclass
 class OperationalEndpoints:
     config: Settings
+    runtime_guard: object | None = None
+    ready: bool = False
     _servers: list[asyncio.AbstractServer] = field(default_factory=list)
 
     async def start(self) -> None:
@@ -49,14 +52,33 @@ class OperationalEndpoints:
         _reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
     ) -> None:
+        ready = self.ready and not bool(getattr(self.runtime_guard, "lease_lost", False))
+        if ready:
+            try:
+                from app.database.engine import engine
+                from app.utils.cache import get_redis
+                from sqlalchemy import text
+
+                async def db_ping():
+                    async with engine.connect() as conn:
+                        await conn.execute(text("SELECT 1"))
+
+                async def redis_ping():
+                    redis = await get_redis()
+                    if not await redis.ping():
+                        raise RuntimeError("Redis unavailable")
+
+                async with asyncio.timeout(2):
+                    async with asyncio.TaskGroup() as group:
+                        group.create_task(db_ping())
+                        group.create_task(redis_ping())
+            except Exception:
+                ready = False
         payload = json.dumps(
-            {
-                "status": "ok",
-                "instance_id": self.config.INSTANCE_ID,
-            },
+            {"status": "ok" if ready else "not_ready", "instance_id": self.config.INSTANCE_ID},
             separators=(",", ":"),
         ).encode("utf-8")
-        await self._write_response(writer, "application/json", payload)
+        await self._write_response(writer, "application/json", payload, status=200 if ready else 503)
 
     async def _handle_metrics(
         self,
@@ -64,10 +86,26 @@ class OperationalEndpoints:
         writer: asyncio.StreamWriter,
     ) -> None:
         instance_id = self.config.INSTANCE_ID.replace("\\", "\\\\").replace('"', '\\"')
-        payload = (
-            "# HELP musicbot_up Whether this bot instance process is running.\n"
-            "# TYPE musicbot_up gauge\n"
-            f'musicbot_up{{instance_id="{instance_id}"}} 1\n'
+        import psutil
+        from app.services.call_service import _active_calls, _ffmpeg_processes
+        from app.services.helper_pytgcalls_pool import HelperPyTgCallsPool
+
+        gauges = {
+            "musicbot_up": ("Whether this bot instance process is running.", 1),
+            "musicbot_runtime_ready": ("Local startup completed and runtime lease not reported lost.",
+                int(self.ready and not bool(getattr(self.runtime_guard, "lease_lost", False)))),
+            "musicbot_active_calls": ("Number of locally tracked calls.", len(_active_calls)),
+            "musicbot_queue_ack_pending": ("Streams accepted but queue acknowledgment still pending.",
+                sum(item.get("pending_queue_ack") is not None for item in _active_calls.values())),
+            "musicbot_helpers_active": ("Number of pooled helper runtimes.", len(HelperPyTgCallsPool.active_helper_ids())),
+            "musicbot_ffmpeg_registered": ("Number of explicitly registered FFmpeg processes.", len(_ffmpeg_processes)),
+            "musicbot_process_resident_memory_bytes": ("Current Python process resident memory, excludes children.",
+                psutil.Process(os.getpid()).memory_info().rss),
+        }
+        payload = "".join(
+            f"# HELP {name} {description}\n# TYPE {name} gauge\n"
+            f'{name}{{instance_id="{instance_id}"}} {value}\n'
+            for name, (description, value) in gauges.items()
         ).encode("utf-8")
         await self._write_response(writer, "text/plain; version=0.0.4", payload)
 
@@ -76,9 +114,12 @@ class OperationalEndpoints:
         writer: asyncio.StreamWriter,
         content_type: str,
         payload: bytes,
+        *,
+        status: int = 200,
     ) -> None:
+        response = b"HTTP/1.1 200 OK\r\n" if status == 200 else b"HTTP/1.1 503 Service Unavailable\r\n"
         writer.write(
-            b"HTTP/1.1 200 OK\r\n"
+            response
             + f"Content-Type: {content_type}\r\n".encode("ascii")
             + f"Content-Length: {len(payload)}\r\n".encode("ascii")
             + b"Connection: close\r\n\r\n"

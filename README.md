@@ -92,6 +92,8 @@ CI and Nightly report actual workflow status and upload JUnit results when avail
 
 ## Documentation
 
+[Production readiness and reliability audit](docs/operations/production-readiness-audit.md): controlled workloads, failure probes, residual risks, and proposed beta release gates.
+
 | Area | Guide |
 | --- | --- |
 | Configuration | [Example environment](app/config.env.example) |
