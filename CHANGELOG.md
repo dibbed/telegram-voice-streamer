@@ -1,6 +1,10 @@
 # Changelog
 
-## [Unreleased] - 2026-12-07
+## [Unreleased]
+
+- Document the published PyPI package and first release.
+
+## [0.1.0] - 2026-12-07
 
 ### Fixed
 - Preserve executable Git modes and LF line endings for Linux installer and management entry points.
@@ -18,7 +22,7 @@
 
 - Update aiohttp, cryptography and python-dotenv to versions covering the open Dependabot advisories; use one canonical runtime requirements manifest.
 
-- Prepare an alpha PyPI distribution with explicit runtime CLI, wheel/sdist validation and manual OIDC publication. Pyromod retains its documented no-deps installation requirement.
+- Publish the initial alpha PyPI distribution with explicit runtime CLI, wheel/sdist validation and manual OIDC publication. Pyromod retains its documented no-deps installation requirement.
 
 ### CI and documentation
 - Rename the public repository to Telegram Voice Streamer; retain existing runtime instance IDs, Redis namespaces and database identities. Replace unsupported marketing claims and static statistics with live GitHub badges and accurate validation boundaries.

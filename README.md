@@ -1,5 +1,10 @@
 # Telegram Voice Streamer
 
+[![PyPI version](https://img.shields.io/pypi/v/telegram-voice-streamer)](https://pypi.org/project/telegram-voice-streamer/)
+[![Python versions](https://img.shields.io/pypi/pyversions/telegram-voice-streamer)](https://pypi.org/project/telegram-voice-streamer/)
+[![Package build](https://github.com/dibbed/telegram-voice-streamer/actions/workflows/publish-pypi.yml/badge.svg?branch=main)](https://github.com/dibbed/telegram-voice-streamer/actions/workflows/publish-pypi.yml)
+[![Real services](https://github.com/dibbed/telegram-voice-streamer/actions/workflows/service-validation.yml/badge.svg?branch=main)](https://github.com/dibbed/telegram-voice-streamer/actions/workflows/service-validation.yml)
+
 [![CI](https://github.com/dibbed/telegram-voice-streamer/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/dibbed/telegram-voice-streamer/actions/workflows/test.yml)
 [![Nightly tests](https://github.com/dibbed/telegram-voice-streamer/actions/workflows/nightly.yml/badge.svg?branch=main)](https://github.com/dibbed/telegram-voice-streamer/actions/workflows/nightly.yml)
 [![License: MIT](https://img.shields.io/github/license/dibbed/telegram-voice-streamer)](LICENSE)
@@ -7,7 +12,7 @@
 
 Self-hosted Telegram music and video streaming bot for voice chats, with helper-account pooling, playback recovery, group administration, and subscription-credit management. Written in asynchronous Python using Kurigram, PyTgCalls, PostgreSQL, Redis and FFmpeg.
 
-**Project status:** active development. Automated tests cover substantial behavior, but mock-based results are not a production SLA, security certification, or capacity benchmark. Live Telegram playback and infrastructure fault-injection require a separate staging environment. See [validation](docs/operations/validation.md) and [staging](docs/deployment/staging_validation.md).
+**Project status:** published alpha application ([PyPI](https://pypi.org/project/telegram-voice-streamer/)); active development. Automated tests cover substantial behavior, but mock-based results are not a production SLA, security certification, or capacity benchmark. Live Telegram playback and infrastructure fault-injection require a separate staging environment. See [validation](docs/operations/validation.md) and [staging](docs/deployment/staging_validation.md).
 
 ## What it does
 
@@ -62,7 +67,25 @@ Use the [native deployment guide](docs/deployment/server_native_deployment.md) f
 
 ## Python package
 
-See [PyPI package installation](docs/PYPI.md) for the application package, explicit configuration, migration and runtime CLI. The native installer remains the documented deployment path.
+The [published package](https://pypi.org/project/telegram-voice-streamer/) provides an application CLI for Linux/WSL and Python 3.11–3.12. The initial release is **0.1.0 (alpha)**.
+
+Install in a dedicated virtual environment after provisioning PostgreSQL, Redis and FFmpeg:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install telegram-voice-streamer
+python -m pip install --no-deps pyromod==3.1.6
+telegram-voice-streamer doctor
+telegram-voice-streamer init --instance-root "$HOME/streamer-a" --instance-id streamer-a
+# Configure the generated config.env and provision a dedicated database first.
+telegram-voice-streamer migrate --config "$HOME/streamer-a/config.env"
+telegram-voice-streamer run --config "$HOME/streamer-a/config.env"
+```
+
+Pyromod is installed separately because its upstream metadata requests stock Pyrogram, which conflicts with Kurigram. Do not mix the two forks. See [the complete PyPI guide](docs/PYPI.md) for configuration, caveats and prerequisites. The native installer remains the documented systemd deployment path.
+
+The first release was published through [GitHub Actions Trusted Publishing](https://github.com/dibbed/telegram-voice-streamer/actions/runs/47762691820). Wheel and source distribution, clean wheel installation, migration against disposable PostgreSQL and startup imports were validated. Live Telegram playback and production load are not certified by publication.
 
 ## Development and testing
 
