@@ -28,6 +28,8 @@ FORBIDDEN_CALLS = frozenset({
 })
 
 APP_PRINT_ALLOWLIST = frozenset({
+    # Installed-package CLI writes only explicit setup and diagnostic output to stdout.
+    (ROOT / "app" / "cli.py").resolve(),
     (ROOT / "app" / "tools" / "helper_pool_cli.py").resolve(),
     (ROOT / "app" / "database" / "migrate_sqlite_to_pg.py").resolve(),
 })
