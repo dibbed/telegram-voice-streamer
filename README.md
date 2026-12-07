@@ -1,114 +1,183 @@
 # Telegram Voice Streamer
 
-[![CI](https://github.com/dibbed/telegram-voice-streamer/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/dibbed/telegram-voice-streamer/actions/workflows/test.yml)
-[![Nightly tests](https://github.com/dibbed/telegram-voice-streamer/actions/workflows/nightly.yml/badge.svg?branch=main)](https://github.com/dibbed/telegram-voice-streamer/actions/workflows/nightly.yml)
-[![License: MIT](https://img.shields.io/github/license/dibbed/telegram-voice-streamer)](LICENSE)
+**Your Telegram voice chats, your music, your infrastructure.**
+
+A self-hosted Python application for streaming music and video in Telegram groups. Manage playback, helper accounts, group permissions and multiple bot instances from one codebase.
+
 [![PyPI](https://img.shields.io/pypi/v/telegram-voice-streamer)](https://pypi.org/project/telegram-voice-streamer/)
+[![Python](https://img.shields.io/pypi/pyversions/telegram-voice-streamer)](https://pypi.org/project/telegram-voice-streamer/)
+[![CI](https://github.com/dibbed/telegram-voice-streamer/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/dibbed/telegram-voice-streamer/actions/workflows/test.yml)
+[![License](https://img.shields.io/github/license/dibbed/telegram-voice-streamer)](LICENSE)
 
-Self-hosted Telegram music and video streaming bot for voice chats, with helper-account pooling, playback recovery, group administration, and subscription-credit management. Written in asynchronous Python using Kurigram, PyTgCalls, PostgreSQL, Redis and FFmpeg.
+[Quick start](#quick-start-ubuntu-native-installation) · [Install from PyPI](#install-from-pypi) · [Commands](#using-the-bot) · [Documentation](#documentation) · [Report an issue](https://github.com/dibbed/telegram-voice-streamer/issues)
 
-**Project status:** active development. Automated tests cover substantial behavior, but mock-based results are not a production SLA, security certification, or capacity benchmark. Live Telegram playback and infrastructure fault-injection require a separate staging environment. See [validation](docs/operations/validation.md) and [staging](docs/deployment/staging_validation.md).
+![Telegram Voice Streamer project overview](docs/media/social-preview.png)
 
-[Native Ubuntu setup](docs/deployment/server_native_deployment.md) · [PyPI alpha package](docs/PYPI.md) · [Commands and panels](docs/features/commands-and-panels.md)
+> **Alpha release:** available on PyPI as version **0.1.1**. Intended for self-hosted evaluation and development. Live streaming capacity and production uptime are not independently certified.
 
-![Telegram Voice Streamer overview card](docs/media/social-preview.png)
+## What can you do with it?
 
-For the application package, install into a dedicated Linux Python 3.11/3.12 environment. Read the [PyPI prerequisites](docs/PYPI.md), including the explicit Pyromod installation and database/media dependencies, before attempting playback. The native installer remains the recommended deployment path. No hosted bot or live capacity guarantee is implied.
+| Feature | What it means for you |
+| --- | --- |
+| Music & video | Play supported links and uploaded media in Telegram voice chats. |
+| Playback controls | Queue tracks, pause, skip, seek, repeat, adjust volume and playback speed. |
+| Helper accounts | Allocate voice-chat sessions from a helper pool with capacity and cooldown tracking. |
+| Playback recovery | Persist playback state and recover where the voice stack and media source permit. |
+| Multiple instances | Run separate bots with dedicated databases, Redis namespaces and runtime directories. |
+| Group management | Configure group roles, playback permissions, administrative panels and subscription credits. |
+| Bilingual interface | Use Persian or English commands, menus and administration wizards. |
 
-## What it does
+Useful for community operators and developers who want more control than a hosted music bot offers. No hosted service or account is included.
 
-- Play audio and video from supported URLs, uploaded media, and configured radio/TV catalogs; manage queues, repeat, favorites, and playback controls.
-- Allocate Telegram helper sessions, track capacity and cooldowns, and restore playback after interruptions where supported by the upstream voice stack.
-- Run multiple independent bot instances with dedicated PostgreSQL databases, instance-scoped Redis keys, separate runtime directories and process ownership checks.
-- Manage group roles, scoped administrative panels, Developer-authorized credit operations, broadcasts, and call-security settings.
-- Provide English and Persian interfaces, administrative wizards, and operational diagnostics.
+## Before you install
 
-Media availability depends on upstream services, regional restrictions, account permissions, and installed extractors. Use only accounts and media you are authorized to access or redistribute. This project is not affiliated with Telegram.
+| Requirement | Details |
+| --- | --- |
+| Operating system | Linux; native Ubuntu deployment is recommended. WSL is suitable for development and supported package workflows. |
+| Python | 3.11 or 3.12 for the Python package. |
+| Data services | PostgreSQL and Redis; use a dedicated database and private networking. |
+| Media tools | FFmpeg and Opus support. |
+| Telegram | Bot token, API ID/hash, Developer user ID and an authorized helper account. |
 
-## Architecture
-
-```text
-Telegram bot / helper accounts
-        |
-Kurigram handlers + authorization
-        |
-Domain services ---- playback / FFmpeg / PyTgCalls
-        |
-Repositories ---- PostgreSQL
-        |
-Redis ---- state, cache, locks and scheduling coordination
-```
-
-See [architecture](docs/architecture/index.md), [multi-instance deployment](docs/MULTI_INSTANCE_DEPLOYMENT.md), [roles and commands](docs/features/commands-and-panels.md), and [lock authority](docs/operations/ops_concurrency.md).
+Keep all tokens, session strings and encryption keys private. The native installer provisions system dependencies; the Python package does not.
 
 ## Quick start (Ubuntu, native installation)
 
-The native installer is the documented deployment path. You need a Telegram bot token, API ID/hash, a Developer Telegram user ID, and a suitable helper account. Keep credentials private. Read the [multi-instance runbook](docs/MULTI_INSTANCE_DEPLOYMENT.md) before installation.
+Choose this path for a managed server installation with systemd. Read the [native deployment guide](docs/deployment/server_native_deployment.md) first.
 
 ```bash
 git clone https://github.com/dibbed/telegram-voice-streamer.git
 cd telegram-voice-streamer
 
-# Inspect the installer options without installing anything
 bash setup_server.sh --help
-
-# Provision a dedicated instance without starting it
 sudo ./setup_server.sh --instance musicbot-a --path /opt/musicbot-a --no-start
-
-# Review the generated configuration; the installer prompts for missing values
-sudoedit /opt/musicbot-a/app/config.env
-
-# Start only after reviewing the configuration and prerequisites
-sudo /opt/musicbot-a/musicbotctl start
 ```
 
-Use the [native deployment guide](docs/deployment/server_native_deployment.md) for upgrades, backups, logs, and diagnostics. Do not mix the legacy Docker examples with the native instance layout. Container deployment is not validated as a production path.
+The installer prompts for missing settings. Review the generated configuration before starting the service:
 
-**Upgrade warning:** stop/drain all workers of an instance before deploying the new advisory-lock identity or changing `DISTRIBUTED_LOCK_BACKEND`. Redis outages now fail closed rather than switching lock authorities. Keep Redis available even in explicitly configured PostgreSQL lock mode.
+```bash
+sudoedit /opt/musicbot-a/app/config.env
+sudo /opt/musicbot-a/musicbotctl start
+sudo /opt/musicbot-a/musicbotctl status
+```
 
-## Python package
+Use `musicbotctl` to manage service status, logs, backups and maintenance. Stop and drain workers and verify backups before upgrading or changing the lock backend. For multiple bots, follow the [instance isolation guide](docs/MULTI_INSTANCE_DEPLOYMENT.md).
 
-See [PyPI package installation](docs/PYPI.md) for the application package, explicit configuration, migration and runtime CLI. The native installer remains the documented deployment path.
+## Install from PyPI
 
-## Development and testing
-
-Python 3.11 and 3.12 are CI targets. The native installer uses its own supported Python and voice dependencies. Install FFmpeg, Opus, compiler prerequisites, and the project's Python dependencies in a dedicated environment.
+Choose this path if you already manage PostgreSQL, Redis and FFmpeg yourself. Use a dedicated Linux virtual environment.
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-python -m pip install --upgrade pip setuptools wheel
-python -m pip install -r requirements.txt
-python -m pip install --no-deps pyromod
-python -m pip install "py-tgcalls[pyrogram]"
-python -m pip install --no-deps --force-reinstall https://github.com/KurimuzonAkuma/pyrogram/archive/dev.zip
-python -m pip install pytest pytest-asyncio aiosqlite fakeredis "python-socks[asyncio]" pysocks
-
-# Default isolated test environment (no real bot credentials)
-TEST_MODE=1 python -m pytest -q
+python -m pip install telegram-voice-streamer
+python -m pip install --no-deps pyromod==3.1.6
+telegram-voice-streamer doctor
 ```
 
-CI and Nightly report actual workflow status and upload JUnit results when available. The [real-service workflow](.github/workflows/service-validation.yml) exercises disposable PostgreSQL migrations, advisory and Redis lock contention, and synthetic FFmpeg audio; it does not connect to Telegram. They do not measure throughput, supported simultaneous calls, or test coverage percentages. To run real-service integration checks, use a **disposable** database and Redis server: [testing and safety](docs/TESTING_AND_SAFETY.md).
+Pyromod is installed separately because its dependency metadata requests stock Pyrogram. The application uses Kurigram instead. Do not install competing Pyrogram forks in this environment.
+
+Create your own instance configuration:
+
+```bash
+telegram-voice-streamer init --instance-root "$HOME/streamer-a" --instance-id streamer-a
+```
+
+Edit the generated `config.env`, provision a dedicated database and enter the required Telegram credentials. Then:
+
+```bash
+telegram-voice-streamer migrate --config "$HOME/streamer-a/config.env"
+telegram-voice-streamer run --config "$HOME/streamer-a/config.env"
+```
+
+The migration command modifies the configured database. Back up existing data before running it.
+
+[Complete PyPI setup and compatibility notes](docs/PYPI.md) · [Package on PyPI](https://pypi.org/project/telegram-voice-streamer/)
+
+## Using the bot
+
+After configuring the bot, registering an authorized group and adding a suitable helper, use commands like these in the group. Available actions depend on group permissions.
+
+| Command | Action |
+| --- | --- |
+| `/play <query or URL>` | Request audio playback. |
+| `/vplay <query or URL>` | Request video playback. |
+| `/queue` | View queued tracks. |
+| `/pause` / `/resume` | Pause or resume playback. |
+| `/skip` / `/stop` | Advance or stop playback. |
+| `/seek 01:30` | Seek to a specific position. |
+| `/loop on` | Enable repeat. |
+| `/dev`, `/owner`, `/sudo` | Open authorized administrative panels. |
+
+The full [commands and panels reference](docs/features/commands-and-panels.md) covers permissions, Persian equivalents, group installation, and management features. Availability depends on upstream services, media extractors and account permissions.
+
+## How it works
+
+The bot is an asynchronous Python application with separated Telegram handlers, domain services, repositories and runtime ownership.
+
+```text
+Telegram groups & bot commands
+            |
+Kurigram handlers + authorization
+            |
+Playback services + helper-account pool
+     |               |             |
+ PostgreSQL        Redis       PyTgCalls + FFmpeg
+ persisted data    coordination   media transport
+```
+
+Each configured instance uses its own database, Redis namespace and runtime paths. Shared infrastructure still needs explicit coordination and capacity planning.
+
+[Architecture](docs/architecture/index.md) · [Lock authority](docs/operations/ops_concurrency.md)
+
+## Reliability and limitations
+
+The released code includes transactional queue updates, atomic media transcoding, runtime ownership checks, persisted playback state, and bounded operational probes. The project records reproducible validation rather than advertising unmeasured live-call capacity.
+
+| Validation | Evidence |
+| --- | --- |
+| Automated application tests | [CI and Nightly](https://github.com/dibbed/telegram-voice-streamer/actions) |
+| PostgreSQL / Redis / FFmpeg | [Real-service validation](https://github.com/dibbed/telegram-voice-streamer/actions/runs/47858013761) |
+| Independent synthetic workers and database restore | [Reliability audit](docs/operations/production-readiness-audit.md) |
+| Python distribution | [Published package](https://pypi.org/project/telegram-voice-streamer/) |
+
+Synthetic workloads are not live voice-chat benchmarks. An exactly-once guarantee across Telegram and database failures, independent live capacity measurements, and prolonged soak testing remain release gates. Experimental hardening changes are tracked separately from published releases.
 
 ## Documentation
 
-[Production readiness and reliability audit](docs/operations/production-readiness-audit.md): controlled workloads, failure probes, residual risks, and proposed beta release gates.
-
-| Area | Guide |
+| I want to… | Read |
 | --- | --- |
-| Configuration | [Example environment](app/config.env.example) |
-| Commands and panels | [Feature documentation](docs/features/index.md) |
-| Database and schema | [Models and migrations](docs/DATABASE_AND_SCHEMA.md) |
-| Redis | [Cache and key isolation](docs/REDIS_AND_CACHE.md) |
-| Subscription credits | [Credit source of truth](docs/CREDIT_SOURCE_OF_TRUTH.md) |
-| Troubleshooting | [Operational runbooks](docs/operations/index.md) |
-| Project history | [Changelog](CHANGELOG.md) |
+| Understand the project | [Start here](docs/START_HERE.md) |
+| Deploy on Ubuntu | [Native installation and operations](docs/deployment/server_native_deployment.md) |
+| Install the Python package | [PyPI setup](docs/PYPI.md) |
+| Run multiple bots | [Multi-instance deployment](docs/MULTI_INSTANCE_DEPLOYMENT.md) |
+| Learn commands and permissions | [Commands and panels](docs/features/commands-and-panels.md) |
+| Configure the application | [Example environment](app/config.env.example) |
+| Diagnose an issue | [Operational runbooks](docs/operations/index.md) |
+| Inspect reliability evidence | [Production-readiness audit](docs/operations/production-readiness-audit.md) |
+| See what changed | [Changelog](CHANGELOG.md) |
 
-## Contributing and security
+## Development
 
-Bug reports and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) before sharing logs or configuration.
+Use Linux with a dedicated environment and system media dependencies. Install the same voice-stack versions used by the package, not the competing PyTgCalls Pyrogram extra.
 
-Maintained by [Ali Khalili (@dibbed)](https://github.com/dibbed). Licensed under [MIT](LICENSE).
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+python -m pip install --no-deps pyromod==3.1.6
+python -m pip install pytest pytest-asyncio aiosqlite fakeredis "python-socks[asyncio]" pysocks
 
+TEST_MODE=1 python -m pytest -q
+```
 
-[Start here: use cases, examples and limitations](docs/START_HERE.md)
+See [test isolation and safety](docs/TESTING_AND_SAFETY.md) before running tests against real services. Never point destructive tests at a deployed database or Redis database.
+
+## Support and contributing
+
+- [Open an issue](https://github.com/dibbed/telegram-voice-streamer/issues) with your version, operating system, reproduction steps and redacted logs.
+- Read [contributing guidelines](CONTRIBUTING.md) and [security reporting](SECURITY.md) before sharing configuration or reporting vulnerabilities.
+
+Use only accounts and media you are authorized to access or redistribute. This project is not affiliated with Telegram.
+
+Maintained by [Ali Khalili (@dibbed)](https://github.com/dibbed) · [MIT License](LICENSE)
