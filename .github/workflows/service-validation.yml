@@ -62,7 +62,7 @@ jobs:
       - name: Install system and Python dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg libopus0 libopus-dev postgresql-client
+          sudo apt-get install -y --no-install-recommends ffmpeg libopus0 libopus-dev postgresql-client-16
           python -m pip install --upgrade pip setuptools wheel
           python -m pip install -r requirements.txt
           python -m pip install --no-deps pyromod
@@ -111,7 +111,11 @@ jobs:
           RELIABILITY_AUDIT: '1'
           INSTANCE_ID: reliability-ci
           TEST_MODE: '0'
-        run: python scripts/check_isolated_workers.py
+        run: |
+          export PATH=/usr/lib/postgresql/16/bin:$PATH
+          pg_dump --version
+          psql --version
+          python scripts/check_isolated_workers.py
       - name: Validate generated backup and restore controller (command doubles)
         run: bash scripts/check_backup_controller.sh
       - name: Capture actual application-rendered offline panel previews

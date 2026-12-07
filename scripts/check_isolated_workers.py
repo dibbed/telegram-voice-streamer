@@ -107,6 +107,9 @@ async def seed():
 
 def parent():
     db = checked()
+    for executable in ("pg_dump", "psql"):
+        version = subprocess.check_output([executable, "--version"], text=True, timeout=5)
+        assert "(PostgreSQL) 16." in version, version
     asyncio.run(seed())
     env = dict(os.environ, PGHOST=db.host, PGPORT=str(db.port), PGUSER=db.username,
                PGPASSWORD=db.password, PGDATABASE=BASE_DB)
