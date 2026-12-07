@@ -69,6 +69,17 @@ jobs:
           sed -i 's|streamer:CHANGE_ME@127.0.0.1:5432/streamer|streamer:disposable-ci@127.0.0.1:5432/streamer_test|' "$cfg"
           telegram-voice-streamer migrate --config "$cfg"
           MUSICBOT_ENV_FILE="$cfg" python -c "import pyromod; from app.main import main; from app.database.schema_readiness import discover_alembic_heads; from app.utils.i18n import TextService; assert callable(main); assert discover_alembic_heads() == ['0039_hot_seat']"
+      - name: Verify currently published PyPI alpha in a fresh environment
+        run: |
+          python -m venv "$RUNNER_TEMP/public-alpha"
+          source "$RUNNER_TEMP/public-alpha/bin/activate"
+          cd "$RUNNER_TEMP"
+          python -m pip install telegram-voice-streamer==0.1.0
+          python -m pip install --no-deps pyromod==3.1.6
+          telegram-voice-streamer --version
+          telegram-voice-streamer doctor
+          telegram-voice-streamer init --instance-root "$RUNNER_TEMP/public-alpha-config" --instance-id alpha-test
+          python -c "import importlib.metadata as m; assert m.version('telegram-voice-streamer') == '0.1.0'"
       - name: Verify manual release version
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         env:

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from functools import wraps
+from weakref import WeakValueDictionary
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -139,6 +141,35 @@ _playback_speed_states: dict[int, int] = {}
 _playback_speed_locks: dict[int, asyncio.Lock] = {}
 _join_progress_guard = asyncio.Lock()
 _join_in_progress: set[int] = set()
+_transition_locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
+_transition_owners: dict[int, asyncio.Task] = {}
+
+
+def _serialize_transition(*, wait: bool = False):
+    """Coalesce overlapping advances and serialize explicit stop.
+
+    Nested calls by the owning task are safe. This is local to the single
+    runtime owner, not distributed fencing.
+    """
+    def decorate(method):
+        @wraps(method)
+        async def wrapped(call_py, chat_id, *args, **kwargs):
+            task = asyncio.current_task()
+            if _transition_owners.get(chat_id) is task:
+                return await method(call_py, chat_id, *args, **kwargs)
+            lock = _transition_locks.setdefault(chat_id, asyncio.Lock())
+            if not wait and lock.locked():
+                if method.__name__ == "join_voice_chat":
+                    return _set_join_failure("playback_cmd.already_playing")
+                return False
+            async with lock:
+                _transition_owners[chat_id] = task
+                try:
+                    return await method(call_py, chat_id, *args, **kwargs)
+                finally:
+                    _transition_owners.pop(chat_id, None)
+        return wrapped
+    return decorate
 
 
 @dataclass(frozen=True)
@@ -531,6 +562,7 @@ class CallService:
         return key
 
     @staticmethod
+    @_serialize_transition()
     async def join_voice_chat(
         call_py,
         chat_id: int,
@@ -774,13 +806,9 @@ class CallService:
             await _release_join_slot(chat_id)
 
     @staticmethod
+    @_serialize_transition(wait=True)
     async def leave_voice_chat(call_py, chat_id: int) -> bool:
         _clear_leave_failure()
-
-        from app.services.seek_tracker import stop_seek_tracker
-        stop_seek_tracker(chat_id)
-
-        _cancel_prefetch(chat_id)
 
         from app.utils.voice_stack import vc_leave
 
@@ -801,6 +829,9 @@ class CallService:
             logger.exception("leave_voice_chat failed for %s", chat_id)
             return _set_leave_failure("playback_cmd.failed")
 
+        from app.services.seek_tracker import stop_seek_tracker
+        stop_seek_tracker(chat_id)
+        _cancel_prefetch(chat_id)
         call_data = _active_calls.pop(chat_id, None)
         source = call_data.get("source") if call_data else None
         speed_source = (
@@ -1215,6 +1246,7 @@ class CallService:
             )
 
     @staticmethod
+    @_serialize_transition()
     async def play_next(call_py, chat_id: int) -> bool:
         active_call_py = await _resolve_call_py(chat_id, fallback=call_py)
         if active_call_py is None:
@@ -1427,6 +1459,7 @@ class CallService:
             return False
 
     @staticmethod
+    @_serialize_transition()
     async def play_previous(call_py, chat_id: int) -> bool:
         """Play the previous item from in-memory playback history.
 
@@ -1573,21 +1606,22 @@ async def _save_playback_state(
                 result = await session.execute(stmt)
                 state = result.scalar_one_or_none()
 
+                active = _active_calls.get(chat_id) or {}
+                values = {
+                    "media_type": media_type,
+                    "source": source,
+                    "title": title if title is not None else active.get("title"),
+                    "is_paused": is_paused,
+                    "duration_sec": max(0, int(active.get("duration_seconds") or 0)),
+                    "seek_sec": max(0, int(active.get("position_base_seconds") or 0)),
+                    "last_update_at": datetime.now(timezone.utc),
+                }
                 if state is None:
-                    state = PlaybackState(
-                        chat_id=chat_id,
-                        media_type=media_type,
-                        source=source,
-                        title=title,
-                        is_paused=is_paused,
-                    )
+                    state = PlaybackState(chat_id=chat_id, **values)
                     session.add(state)
                 else:
-                    state.media_type = media_type
-                    state.source = source
-                    state.is_paused = is_paused
-                    if title is not None:
-                        state.title = title
+                    for key, value in values.items():
+                        setattr(state, key, value)
     except Exception as exc:
         logger.warning(
             "Failed to save playback state for chat %s (%s)",

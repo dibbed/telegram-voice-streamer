@@ -31,7 +31,10 @@ _seek_positions: dict[int, int] = {}
 
 async def start_seek_tracker(chat_id: int, initial_seek: int = 0) -> None:
     """Start a seek tracking background task for a chat."""
+    previous = _seek_tasks.get(chat_id)
     stop_seek_tracker(chat_id)
+    if previous is not None:
+        await asyncio.gather(previous, return_exceptions=True)
     _seek_positions[chat_id] = initial_seek
     task = create_logged_task(_seek_loop(chat_id), name=f"seek_tracker_{chat_id}")
     _seek_tasks[chat_id] = task
@@ -100,8 +103,15 @@ async def _seek_loop(chat_id: int) -> None:
     try:
         while True:
             await asyncio.sleep(SEEK_REDIS_INTERVAL)
-            pos = _seek_positions.get(chat_id, 0)
-            pos += SEEK_REDIS_INTERVAL
+            from app.services.call_service import _active_calls, _playback_position_seconds
+
+            if chat_id in _active_calls:
+                pos = _playback_position_seconds(chat_id)
+                duration = int(_active_calls[chat_id].get("duration_seconds") or 0)
+                if duration > 0:
+                    pos = min(pos, duration)
+            else:
+                pos = _seek_positions.get(chat_id, 0) + SEEK_REDIS_INTERVAL
             _seek_positions[chat_id] = pos
 
             await flush_seek_to_redis(chat_id, pos)
@@ -111,6 +121,21 @@ async def _seek_loop(chat_id: int) -> None:
                 await flush_seek_to_db(chat_id, pos)
                 db_counter = 0
     except asyncio.CancelledError:
-        pos = _seek_positions.get(chat_id, 0)
-        await flush_seek_to_db(chat_id, pos)
-        await flush_seek_to_redis(chat_id, pos)
+        # A retired tracker must never flush into a replacement track.
+        raise
+
+
+async def flush_and_stop_active_trackers(*, persist: bool = True) -> None:
+    """Persist current positions before runtime teardown."""
+    from app.services.call_service import _active_calls, _playback_position_seconds
+
+    positions = {chat_id: _playback_position_seconds(chat_id) for chat_id in _active_calls}
+    tasks = list(_seek_tasks.values())
+    for chat_id in list(_seek_tasks):
+        stop_seek_tracker(chat_id)
+    await asyncio.gather(*tasks, return_exceptions=True)
+    if not persist:
+        return
+    for chat_id, position in positions.items():
+        await flush_seek_to_db(chat_id, position)
+        await flush_seek_to_redis(chat_id, position)

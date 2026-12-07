@@ -534,6 +534,7 @@ Restart=on-failure
 RestartSec=15
 TimeoutStopSec=45
 KillSignal=SIGTERM
+KillMode=control-group
 LimitNOFILE=100000
 LimitNPROC=32768
 StandardOutput=journal

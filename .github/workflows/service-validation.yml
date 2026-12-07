@@ -100,6 +100,20 @@ jobs:
         run: |
           python scripts/run_reliability_workload.py --chats 4 --tracks 8 --transcodes 4 --output reports/load-small.json
           python scripts/run_reliability_workload.py --chats 12 --tracks 12 --transcodes 12 --output reports/load-medium.json
+      - name: Inject disposable PostgreSQL backend and Redis ownership failures
+        env:
+          RELIABILITY_AUDIT: '1'
+          INSTANCE_ID: reliability-ci
+          TEST_MODE: '0'
+        run: python scripts/check_runtime_lease_failures.py
+      - name: Capture actual application-rendered offline panel previews
+        env:
+          TEST_MODE: '1'
+          DATABASE_URL: sqlite+aiosqlite:///:memory:
+        run: |
+          python -m pip install playwright
+          if ! command -v google-chrome && ! command -v chromium; then python -m playwright install chromium; fi
+          python scripts/render_offline_panel_preview.py --output reports/panel-previews
       - name: Upload real-service evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@v4

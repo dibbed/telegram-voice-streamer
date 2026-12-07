@@ -152,3 +152,109 @@ async def test_cancelled_helper_start_closes_both_resources(monkeypatch):
     assert 88 not in pool._POOL
     client.stop.assert_awaited_once()
     voice.stop.assert_awaited_once()
+
+@pytest.mark.asyncio
+async def test_overlapping_advance_is_coalesced_and_stop_waits():
+    from app.services.call_service import _serialize_transition, _transition_owners
+    entered, finish = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    @_serialize_transition()
+    async def advance(_call, chat_id):
+        calls.append("advance")
+        entered.set()
+        await finish.wait()
+        return True
+
+    @_serialize_transition(wait=True)
+    async def stop(_call, chat_id):
+        calls.append("stop")
+        return True
+
+    chat = -990100000
+    task = asyncio.create_task(advance(None, chat))
+    await asyncio.wait_for(entered.wait(), 2)
+    stop_task = asyncio.create_task(stop(None, chat))
+    try:
+        assert await advance(None, chat) is False
+        await asyncio.sleep(0)
+        assert not stop_task.done()
+        finish.set()
+        assert await asyncio.wait_for(task, 2)
+        assert await asyncio.wait_for(stop_task, 2)
+        assert calls == ["advance", "stop"]
+        assert chat not in _transition_owners
+    finally:
+        finish.set()
+        await asyncio.gather(task, stop_task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_recovery_retries_transient_database_read(monkeypatch):
+    from app.services import recovery_service as recovery
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = []
+    session = AsyncMock()
+    session.execute = AsyncMock(side_effect=[ConnectionError("offline"), result])
+    session.__aenter__.return_value = session
+    monkeypatch.setattr(recovery, "async_session", lambda: session)
+    monkeypatch.setattr(recovery.asyncio, "sleep", AsyncMock())
+    await recovery._run_recovery(None)
+    assert session.execute.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_paused_seek_tracker_does_not_increase_position(monkeypatch):
+    from app.services import seek_tracker as tracker
+    from app.services.call_service import _active_calls
+    chat = -990100001
+    monkeypatch.setitem(_active_calls, chat, {"is_paused": True, "position_base_seconds": 37})
+    monkeypatch.setattr(tracker, "SEEK_REDIS_INTERVAL", .01)
+    recorded = asyncio.Event()
+
+    async def save(chat_id, position):
+        assert chat_id == chat
+        assert position == 37
+        recorded.set()
+
+    monkeypatch.setattr(tracker, "flush_seek_to_redis", save)
+    monkeypatch.setattr(tracker, "flush_seek_to_db", AsyncMock())
+    await tracker.start_seek_tracker(chat, initial_seek=37)
+    task = tracker._seek_tasks[chat]
+    try:
+        await asyncio.wait_for(recorded.wait(), 2)
+    finally:
+        tracker.stop_seek_tracker(chat)
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_runtime_requests_shutdown_before_redis_lease_expires(monkeypatch):
+    from app.runtime import instance as runtime
+    guard = runtime.InstanceRuntimeGuard(settings)
+    guard._redis = SimpleNamespace(eval=AsyncMock(side_effect=ConnectionError("offline")))
+    loop = asyncio.get_running_loop()
+    guard._redis_valid_until = loop.time() + .10
+    monkeypatch.setattr(runtime, "_REDIS_LEASE_RENEW_SECONDS", .01)
+    monkeypatch.setattr(runtime, "_LEASE_RETRY_SECONDS", .01)
+    monkeypatch.setattr(runtime, "_LEASE_IO_TIMEOUT_SECONDS", .01)
+    monkeypatch.setattr(runtime, "_LEASE_SHUTDOWN_MARGIN_SECONDS", .04)
+    shutdown = MagicMock()
+    monkeypatch.setattr(guard, "_request_shutdown", shutdown)
+    await asyncio.wait_for(guard._renew_redis_lease(), 1)
+    shutdown.assert_called_once_with("redis renewal deadline exceeded")
+    assert loop.time() < guard._redis_valid_until
+    assert guard._redis.eval.await_count >= 1
+
+
+@pytest.mark.asyncio
+async def test_runtime_requests_shutdown_when_database_lease_is_lost(monkeypatch):
+    from app.runtime import instance as runtime
+    guard = runtime.InstanceRuntimeGuard(settings)
+    guard._redis_valid_until = asyncio.get_running_loop().time() + 90
+    monkeypatch.setattr(runtime, "_REDIS_LEASE_RENEW_SECONDS", .001)
+    monkeypatch.setattr(guard, "_check_database_lease", AsyncMock(side_effect=ConnectionError("offline")))
+    shutdown = MagicMock()
+    monkeypatch.setattr(guard, "_request_shutdown", shutdown)
+    await asyncio.wait_for(guard._renew_redis_lease(), 1)
+    shutdown.assert_called_once_with("database lease check failed")

@@ -18,6 +18,9 @@ from app.utils.redis_keys import instance_key
 
 _REDIS_LEASE_TTL_SECONDS = 90
 _REDIS_LEASE_RENEW_SECONDS = 30
+_LEASE_IO_TIMEOUT_SECONDS = 10
+_LEASE_SHUTDOWN_MARGIN_SECONDS = 15
+_LEASE_RETRY_SECONDS = 5
 _RENEW_LEASE_SCRIPT = """
 if redis.call("get", KEYS[1]) == ARGV[1] then
     return redis.call("expire", KEYS[1], ARGV[2])
@@ -50,8 +53,11 @@ class InstanceRuntimeGuard:
         self._lock_handle: IO[str] | None = None
         self._db_connection = None
         self._db_lock_id: int | None = None
+        self._db_backend_pid: int | None = None
         self._redis = None
         self._redis_token = uuid.uuid4().hex
+        self._redis_valid_until = 0.0
+        self.lease_lost = False
         self._redis_renew_task: asyncio.Task | None = None
 
     def prepare_directories(self) -> None:
@@ -67,7 +73,7 @@ class InstanceRuntimeGuard:
         )
         for raw_path in dict.fromkeys(paths):
             path = Path(raw_path)
-            path.mkdir(parents=True, exist_ok=True)
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)
             self._claim_directory(path)
 
     def _claim_directory(self, path: Path) -> None:
@@ -137,7 +143,7 @@ class InstanceRuntimeGuard:
         await self._acquire_database_lease()
         try:
             await self._acquire_redis_lease()
-        except Exception:
+        except BaseException:
             await self._release_database_lease()
             raise
 
@@ -159,9 +165,14 @@ class InstanceRuntimeGuard:
                     {"lock_id": lock_id},
                 )
             ).scalar()
+            backend_pid = (await connection.execute(text("SELECT pg_backend_pid()"))).scalar_one()
             await connection.commit()
-        except Exception:
-            await connection.close()
+        except BaseException:
+            # A canceled or failed query may have acquired a session lock.
+            try:
+                await connection.invalidate()
+            finally:
+                await connection.close()
             raise
         if not acquired:
             await connection.close()
@@ -170,60 +181,99 @@ class InstanceRuntimeGuard:
             )
         self._db_connection = connection
         self._db_lock_id = lock_id
+        self._db_backend_pid = backend_pid
 
     async def _acquire_redis_lease(self) -> None:
         from app.utils.cache import get_redis
 
         redis = await get_redis()
         key = instance_key("runtime:owner")
-        acquired = await redis.set(
-            key,
-            self._redis_token,
-            nx=True,
-            ex=_REDIS_LEASE_TTL_SECONDS,
+        started = asyncio.get_running_loop().time()
+        acquired = await asyncio.wait_for(
+            redis.set(key, self._redis_token, nx=True, ex=_REDIS_LEASE_TTL_SECONDS),
+            timeout=_LEASE_IO_TIMEOUT_SECONDS,
         )
         if not acquired:
             raise InstanceAlreadyRunningError(
                 f"Redis lease is already held for {self.config.INSTANCE_ID!r}"
             )
         self._redis = redis
+        self._redis_valid_until = started + _REDIS_LEASE_TTL_SECONDS
         self._redis_renew_task = asyncio.create_task(
             self._renew_redis_lease(),
             name=f"redis-lease:{self.config.INSTANCE_ID}",
         )
 
+    def _request_shutdown(self, reason: str) -> None:
+        self.lease_lost = True
+        logger.critical("Runtime ownership uncertain instance_id={} reason={}", self.config.INSTANCE_ID, reason)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    async def _check_database_lease(self) -> None:
+        conn = self._db_connection
+        if conn is None:
+            return  # SQLite test environment.
+        if conn.invalidated:
+            raise InstanceAlreadyRunningError("Database lease connection invalidated")
+        pid = (await conn.execute(text("SELECT pg_backend_pid()"))).scalar_one()
+        await conn.commit()
+        if pid != self._db_backend_pid:
+            raise InstanceAlreadyRunningError("Database lease backend changed")
+
     async def _renew_redis_lease(self) -> None:
         key = instance_key("runtime:owner")
+        loop = asyncio.get_running_loop()
+        delay = _REDIS_LEASE_RENEW_SECONDS
         while True:
-            await asyncio.sleep(_REDIS_LEASE_RENEW_SECONDS)
+            remaining = self._redis_valid_until - loop.time() - _LEASE_SHUTDOWN_MARGIN_SECONDS
+            if remaining <= 0:
+                self._request_shutdown("redis renewal deadline exceeded")
+                return
+            await asyncio.sleep(min(delay, remaining))
+            remaining = self._redis_valid_until - loop.time() - _LEASE_SHUTDOWN_MARGIN_SECONDS
+            if remaining <= 0:
+                self._request_shutdown("redis renewal deadline exceeded")
+                return
             try:
-                renewed = await self._redis.eval(
-                    _RENEW_LEASE_SCRIPT,
-                    1,
-                    key,
-                    self._redis_token,
-                    _REDIS_LEASE_TTL_SECONDS,
-                )
+                await asyncio.wait_for(self._check_database_lease(), timeout=min(_LEASE_IO_TIMEOUT_SECONDS, remaining))
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception(
-                    "Redis runtime lease renewal failed instance_id={}",
-                    self.config.INSTANCE_ID,
+                self._request_shutdown("database lease check failed")
+                return
+            started = loop.time()
+            remaining = self._redis_valid_until - started - _LEASE_SHUTDOWN_MARGIN_SECONDS
+            if remaining <= 0:
+                self._request_shutdown("redis renewal deadline exceeded")
+                return
+            try:
+                renewed = await asyncio.wait_for(
+                    self._redis.eval(
+                        _RENEW_LEASE_SCRIPT, 1, key, self._redis_token, _REDIS_LEASE_TTL_SECONDS
+                    ),
+                    timeout=min(_LEASE_IO_TIMEOUT_SECONDS, remaining),
                 )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Redis runtime lease renewal failed instance_id={} exc={}",
+                               self.config.INSTANCE_ID, type(exc).__name__)
+                delay = _LEASE_RETRY_SECONDS
                 continue
             if renewed != 1:
-                logger.critical(
-                    "Redis runtime lease ownership lost instance_id={}",
-                    self.config.INSTANCE_ID,
-                )
-                os.kill(os.getpid(), signal.SIGTERM)
+                self._request_shutdown("redis ownership lost")
                 return
+            self._redis_valid_until = started + _REDIS_LEASE_TTL_SECONDS
+            delay = _REDIS_LEASE_RENEW_SECONDS
 
     async def release(self) -> None:
-        await self._release_redis_lease()
-        await self._release_database_lease()
-        self._release_file_lock()
+        try:
+            await self._release_redis_lease()
+        finally:
+            try:
+                await self._release_database_lease()
+            finally:
+                self._release_file_lock()
 
     async def _release_redis_lease(self) -> None:
         if self._redis_renew_task is not None:
@@ -236,11 +286,9 @@ class InstanceRuntimeGuard:
         if self._redis is None:
             return
         try:
-            await self._redis.eval(
-                _RELEASE_LEASE_SCRIPT,
-                1,
-                instance_key("runtime:owner"),
-                self._redis_token,
+            await asyncio.wait_for(
+                self._redis.eval(_RELEASE_LEASE_SCRIPT, 1, instance_key("runtime:owner"), self._redis_token),
+                timeout=_LEASE_IO_TIMEOUT_SECONDS,
             )
         except Exception:
             logger.debug("Redis runtime lease release failed", exc_info=True)
@@ -255,12 +303,16 @@ class InstanceRuntimeGuard:
                 {"lock_id": self._db_lock_id},
             )
             await self._db_connection.commit()
-        except Exception:
-            logger.debug("Database runtime lease release failed", exc_info=True)
+        except BaseException as exc:
+            logger.debug("Database runtime lease release failed ({})", type(exc).__name__)
+            await self._db_connection.invalidate()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
         finally:
             await self._db_connection.close()
             self._db_connection = None
             self._db_lock_id = None
+            self._db_backend_pid = None
 
     def _release_file_lock(self) -> None:
         pid_path = Path(self.config.PID_FILE)
