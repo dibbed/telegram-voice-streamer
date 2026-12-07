@@ -129,7 +129,7 @@ async def _seek_loop(chat_id: int) -> None:
 
 async def flush_and_stop_active_trackers(*, persist: bool = True) -> None:
     """Persist current positions before runtime teardown."""
-    from app.services.call_service import _active_calls, _playback_position_seconds
+    from app.services.call_service import _active_calls, _playback_position_seconds, _acknowledge_started_item
 
     positions = {chat_id: _playback_position_seconds(chat_id) for chat_id in _active_calls}
     tasks = list(_seek_tasks.values())
@@ -139,5 +139,7 @@ async def flush_and_stop_active_trackers(*, persist: bool = True) -> None:
     if not persist:
         return
     for chat_id, position in positions.items():
+        if not await _acknowledge_started_item(chat_id):
+            continue  # do not flush a new track into an older persisted state
         await flush_seek_to_db(chat_id, position)
         await flush_seek_to_redis(chat_id, position)

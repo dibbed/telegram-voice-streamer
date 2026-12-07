@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -107,26 +108,35 @@ async def seed():
 
 def parent():
     db = checked()
+    container = os.environ.get("POSTGRES_CONTAINER", "")
+    if not re.fullmatch(r"[a-f0-9]{64}", container):
+        raise SystemExit("Missing explicit disposable PostgreSQL service container")
+    image = subprocess.check_output(
+        ["docker", "inspect", "--format", "{{.Config.Image}}", container],
+        text=True, timeout=5,
+    ).strip()
+    assert image == "postgres:16-alpine", "unexpected service image"
+    prefix = ["docker", "exec", "-i", container]
     for executable in ("pg_dump", "psql"):
-        version = subprocess.check_output([executable, "--version"], text=True, timeout=5)
+        version = subprocess.check_output(prefix + [executable, "--version"], text=True, timeout=5)
         assert "(PostgreSQL) 16." in version, version
     asyncio.run(seed())
-    env = dict(os.environ, PGHOST=db.host, PGPORT=str(db.port), PGUSER=db.username,
-               PGPASSWORD=db.password, PGDATABASE=BASE_DB)
     children = []
     with tempfile.TemporaryDirectory(prefix="streamer-isolated-") as directory:
         root = Path(directory)
         dump = root / "backup.sql"
         # Restore a real dump into a NEW database. Never replace the source.
-        subprocess.run(["pg_dump", "--no-owner", "--no-acl", "-f", str(dump)], env=env, check=True, timeout=60)
+        with dump.open("wb") as file:
+            subprocess.run(prefix + ["pg_dump", "-U", "ci", "-d", BASE_DB, "--no-owner", "--no-acl"],
+                           stdout=file, check=True, timeout=60)
         assert dump.stat().st_size > 0
-        subprocess.run(["psql", "-X", "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-c",
-                        "CREATE DATABASE streamer_test_b"], env=env, check=True, timeout=15)
-        subprocess.run(["psql", "-X", "-v", "ON_ERROR_STOP=1", "--single-transaction",
-                        "-d", COPY_DB, "-f", str(dump)], env=env, check=True, timeout=60,
-                       stdout=subprocess.DEVNULL)
-        restored = subprocess.check_output(["psql", "-XAt", "-d", COPY_DB, "-c",
-                         f"SELECT title FROM playlists WHERE chat_id={SEED}"], env=env, timeout=10).decode().strip()
+        subprocess.run(prefix + ["psql", "-U", "ci", "-X", "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-c",
+                        "CREATE DATABASE streamer_test_b"], check=True, timeout=15)
+        with dump.open("rb") as file:
+            subprocess.run(prefix + ["psql", "-U", "ci", "-X", "-v", "ON_ERROR_STOP=1", "--single-transaction",
+                            "-d", COPY_DB], stdin=file, check=True, timeout=60, stdout=subprocess.DEVNULL)
+        restored = subprocess.check_output(prefix + ["psql", "-U", "ci", "-XAt", "-d", COPY_DB, "-c",
+                         f"SELECT title FROM playlists WHERE chat_id={SEED}"], timeout=10).decode().strip()
         assert restored == "backup-sentinel", restored
 
         def spawn(name, database, mode="start"):
