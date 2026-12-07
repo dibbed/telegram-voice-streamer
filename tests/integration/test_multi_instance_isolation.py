@@ -742,9 +742,12 @@ def test_test_suite_refuses_the_deployed_redis_database() -> None:
             "redis://localhost:6379/0", allow_external=False
         )
 
-    # The reserved test db and a deliberate opt-in must both be accepted.
+    # Opt-in never authorizes flushing a deployed database.
     conftest._assert_safe_test_redis_url("redis://localhost:6379/15", allow_external=False)
-    conftest._assert_safe_test_redis_url("redis://localhost:6379/0", allow_external=True)
+    with pytest.raises(RuntimeError):
+        conftest._assert_safe_test_redis_url("redis://localhost:6379/0", allow_external=True)
+    with pytest.raises(RuntimeError):
+        conftest._assert_safe_test_redis_url("redis://example.com:6379/15", allow_external=True)
 
     # A URL with no db component resolves to db 0 and must not slip through.
     for aliased in (

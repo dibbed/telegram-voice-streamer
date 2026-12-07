@@ -81,12 +81,36 @@ jobs:
           TEST_MODE: '1'
           ALLOW_EXTERNAL_TEST_DB: '1'
         run: python -m pytest tests/unit/test_batch2.py::TestG30AdvisoryLockBackend -q --junitxml=reports/postgres-locks.xml
+      - name: Previously skipped PostgreSQL and partition tests
+        env:
+          TEST_MODE: '1'
+          ALLOW_EXTERNAL_TEST_DB: '1'
+          DATABASE_URL: postgresql+asyncpg://ci:ci-disposable-only@127.0.0.1:5432/musicbot_disposable
+        run: |
+          docker exec "${{ job.services.postgres.id }}" psql -U ci -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE musicbot_disposable'
+          python scripts/run_disposable_alembic_check.py
+          python -m pytest tests/integration/test_helper_atomic_reservation_disposable_phase2d5c.py tests/unit/test_credit_history_reconcile.py tests/unit/test_gap_closures.py::TestCreditHistoryPartition tests/unit/test_batch4.py::TestG6Migration::test_dry_run_empty_db -q --junitxml=reports/postgres-specialized.xml
+          python -c "import xml.etree.ElementTree as E; r=E.parse('reports/postgres-specialized.xml'); assert len(r.findall('.//testcase')) >= 17; assert not r.findall('.//skipped')"
+      - name: Real Pyromod offline listener regression
+        env:
+          REAL_PYROMOD_TEST: '1'
+          TEST_MODE: '1'
+          DATABASE_URL: sqlite+aiosqlite:///./.pytest-real-pyromod.db
+        run: |
+          python -m pytest tests/handlers/test_help_center.py::test_stale_message_listener_blocks_help_until_cleared -q --junitxml=reports/pyromod-listener.xml
+          python -c "import xml.etree.ElementTree as E; r=E.parse('reports/pyromod-listener.xml'); assert len(r.findall('.//testcase')) == 1 and not r.findall('.//skipped')"
       - name: Redis real lock contention and expired owner protection
         env:
           TEST_MODE: '0'
           ALLOW_EXTERNAL_REDIS: '1'
           DATABASE_URL: sqlite+aiosqlite:///./.pytest-real-redis.db
         run: python -m pytest tests/unit/test_cache.py::TestCache -q --junitxml=reports/redis-locks.xml
+      - name: Real shared helper ownership conflicts (synthetic identities)
+        env:
+          TEST_MODE: '0'
+          ALLOW_EXTERNAL_REDIS: '1'
+          DATABASE_URL: sqlite+aiosqlite:///./.pytest-helper-ownership.db
+        run: python -m pytest tests/unit/test_shared_helper_ownership.py -q --junitxml=reports/helper-ownership.xml
       - name: FFmpeg synthetic audio smoke test
         run: |
           ffmpeg -hide_banner -loglevel error -f lavfi -i sine=frequency=440:duration=1 -c:a libopus -ar 48000 -ac 2 -y reports/test-tone.ogg
@@ -101,6 +125,12 @@ jobs:
           python scripts/run_reliability_workload.py --chats 4 --tracks 8 --transcodes 4 --output reports/load-small.json
           python scripts/run_reliability_workload.py --chats 12 --tracks 12 --transcodes 12 --output reports/load-medium.json
           python scripts/run_reliability_workload.py --chats 4 --tracks 8 --transcodes 4 --rounds 5 --output reports/load-repeated.json
+      - name: Short bounded soak smoke (not 24-hour validation)
+        env:
+          RELIABILITY_AUDIT: '1'
+          INSTANCE_ID: reliability-ci
+          TEST_MODE: '0'
+        run: python scripts/run_reliability_soak.py --seconds 60 --interval 2 --output reports/soak-smoke.jsonl
       - name: Inject disposable PostgreSQL backend and Redis ownership failures
         env:
           RELIABILITY_AUDIT: '1'
@@ -114,6 +144,12 @@ jobs:
           TEST_MODE: '0'
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: python scripts/check_isolated_workers.py
+      - name: Exercise local HTTP readiness and metrics with disposable services
+        env:
+          RELIABILITY_AUDIT: '1'
+          INSTANCE_ID: reliability-ci
+          TEST_MODE: '0'
+        run: python scripts/check_monitoring.py
       - name: Validate generated backup and restore controller (command doubles)
         run: bash scripts/check_backup_controller.sh
       - name: Capture actual application-rendered offline panel previews

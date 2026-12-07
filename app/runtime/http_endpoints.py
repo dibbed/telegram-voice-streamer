@@ -23,6 +23,7 @@ class OperationalEndpoints:
                         self._handle_health,
                         self.config.HEALTH_HOST,
                         self.config.HEALTH_PORT,
+                        limit=8192,
                     )
                 )
             if self.config.METRICS_PORT:
@@ -31,6 +32,7 @@ class OperationalEndpoints:
                         self._handle_metrics,
                         self.config.METRICS_HOST,
                         self.config.METRICS_PORT,
+                        limit=8192,
                     )
                 )
         except Exception:
@@ -47,11 +49,32 @@ class OperationalEndpoints:
                 return_exceptions=True,
             )
 
+    @staticmethod
+    async def _accept_request(reader: asyncio.StreamReader | None, writer: asyncio.StreamWriter) -> bool:
+        # None is used only by direct in-process handler tests.
+        if reader is None:
+            return True
+        try:
+            headers = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=3)
+            request_line = headers.split(b"\r\n", 1)[0].split()
+            if len(headers) <= 8192 and len(request_line) == 3 and request_line[0] == b"GET":
+                return True
+        except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, OSError):
+            pass
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except OSError:
+            pass
+        return False
+
     async def _handle_health(
         self,
         _reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
     ) -> None:
+        if not await self._accept_request(_reader, writer):
+            return
         ready = self.ready and not bool(getattr(self.runtime_guard, "lease_lost", False))
         if ready:
             try:
@@ -85,6 +108,8 @@ class OperationalEndpoints:
         _reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
     ) -> None:
+        if not await self._accept_request(_reader, writer):
+            return
         instance_id = self.config.INSTANCE_ID.replace("\\", "\\\\").replace('"', '\\"')
         import psutil
         from app.services.call_service import _active_calls, _ffmpeg_processes
@@ -125,6 +150,13 @@ class OperationalEndpoints:
             + b"Connection: close\r\n\r\n"
             + payload
         )
-        await writer.drain()
-        writer.close()
-        await writer.wait_closed()
+        try:
+            await asyncio.wait_for(writer.drain(), timeout=3)
+        except (OSError, asyncio.TimeoutError):
+            pass
+        finally:
+            writer.close()
+            try:
+                await asyncio.wait_for(writer.wait_closed(), timeout=3)
+            except (OSError, asyncio.TimeoutError):
+                pass

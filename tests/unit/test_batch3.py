@@ -26,8 +26,9 @@ class TestG21StreamEnd:
 
         assert callable(register_stream_end_handler)
 
-    async def test_stream_end_calls_play_next(self):
-        """When stream_end fires, CallService.play_next must be called."""
+    @pytest.mark.parametrize("active", [True, False])
+    async def test_stream_end_calls_play_next(self, active):
+        """Only a currently active call may advance after a stream-end event."""
         from app.services import CallService
         from app.services.helper_pytgcalls_pool import register_stream_end_handler
         from app.repositories import settings_repo as sr_mod
@@ -36,7 +37,7 @@ class TestG21StreamEnd:
         mock_call_py._stream_end_registered = False
 
         with patch.object(CallService, "play_next", new_callable=AsyncMock) as mock_pn, \
-             patch.object(CallService, "get_active_calls", return_value={}), \
+             patch.object(CallService, "get_active_calls", return_value={-100999: {"source": "synthetic"}} if active else {}), \
              patch.object(sr_mod, "get_chat_settings", new_callable=AsyncMock, return_value=None):
 
             captured_handler = None
@@ -67,7 +68,10 @@ class TestG21StreamEnd:
             mock_update.chat_id = -100999
             await captured_handler(mock_call_py, mock_update)
 
-            mock_pn.assert_called_once_with(None, -100999)
+            if active:
+                mock_pn.assert_awaited_once_with(None, -100999)
+            else:
+                mock_pn.assert_not_awaited()
 
 
 # ═══════════════════════════════════════════════════════════════════════

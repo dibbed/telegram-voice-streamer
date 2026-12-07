@@ -1,0 +1,79 @@
+name: Native install, upgrade and rollback validation
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-install-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate native setup without starting Telegram
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test ! -e /opt/streamer-native-audit
+          test ! -e /etc/musicbot/instances/native-audit.conf
+          old="$RUNNER_TEMP/streamer-old-release"
+          mkdir "$old"
+          git archive 2199c4c3315a4b812d1435e07ef963118b57a600 | tar -x -C "$old"
+          target=/opt/streamer-native-audit
+          sudo mkdir -p "$target/app"
+          # Dummy config; never start the unit or contact Telegram.
+          sudo install -m 0600 /dev/null "$target/app/config.env"
+          printf '%s\n' 'INSTANCE_ID=native-audit' 'BOT_TOKEN=CHANGE_ME' 'API_ID=12345' 'API_HASH=testhash' 'DEVELOPER_ID=12345' | sudo tee "$target/app/config.env" >/dev/null
+          args=(--instance native-audit --path "$target" --yes --no-start)
+          sudo bash "$old/setup_server.sh" "${args[@]}" --source "$old"
+          assert_inactive() {
+            if systemctl is-active --quiet musicbot-native-audit.service; then
+              echo "Unexpected active unit" >&2
+              exit 1
+            fi
+          }
+          assert_head() {
+            test "$(sudo -u postgres psql -d musicbot_native_audit -tAc 'SELECT version_num FROM alembic_version' | tr -d '[:space:]')" = '0039_hot_seat'
+          }
+          assert_inactive
+          assert_head
+          sudo systemd-analyze verify /etc/systemd/system/musicbot-native-audit.service
+          sudo -u postgres psql -d musicbot_native_audit -v ON_ERROR_STOP=1 -c "CREATE TABLE audit_sentinel(value text NOT NULL); INSERT INTO audit_sentinel VALUES ('preserved'); GRANT SELECT ON audit_sentinel TO musicbot_native_audit"
+          sudo "$target/musicbotctl" backup
+          sudo find "$target/var/backups" -name '*.sql.gz' -exec gzip -t '{}' ';'
+          db_before="$(sudo sed -n 's/^DATABASE_URL=//p' "$target/app/config.env")"
+          helper_key_before="$(sudo sed -n 's/^HELPER_SESSION_KEY_CURRENT=//p' "$target/app/config.env")"
+          sudo bash setup_server.sh "${args[@]}" --upgrade --skip-packages --source "$GITHUB_WORKSPACE"
+          assert_inactive
+          assert_head
+          test "$(sudo sed -n 's/^DATABASE_URL=//p' "$target/app/config.env")" = "$db_before"
+          test "$(sudo sed -n 's/^HELPER_SESSION_KEY_CURRENT=//p' "$target/app/config.env")" = "$helper_key_before"
+          sudo test -f "$target/app/services/helper_account_lease.py"
+          test "$(sudo -u postgres psql -d musicbot_native_audit -tAc 'SELECT value FROM audit_sentinel')" = preserved
+          # Source rollback only, since these revisions have the same schema head.
+          sudo bash "$old/setup_server.sh" "${args[@]}" --upgrade --skip-packages --source "$old"
+          assert_inactive
+          assert_head
+          test "$(sudo sed -n 's/^DATABASE_URL=//p' "$target/app/config.env")" = "$db_before"
+          test "$(sudo sed -n 's/^HELPER_SESSION_KEY_CURRENT=//p' "$target/app/config.env")" = "$helper_key_before"
+          test "$(sudo -u postgres psql -d musicbot_native_audit -tAc 'SELECT value FROM audit_sentinel')" = preserved
+          sudo test ! -e "$target/app/services/helper_account_lease.py"
+          mkdir -p reports
+          printf '%s\n' '{"native_install":true,"upgrade":true,"same_schema_source_rollback":true,"backup_integrity":true,"database_and_session_key_preserved":true,"telegram_connected":false}' > reports/native-validation.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-install-report
+          path: reports/
+          if-no-files-found: warn

@@ -254,6 +254,9 @@ class Settings:
     REDIS_URL: str = field(
         default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0")
     )
+    HELPER_COORDINATION_REDIS_URL: str = field(
+        default_factory=lambda: _env("HELPER_COORDINATION_REDIS_URL", "")
+    )
     # All workers of one instance must use one lock authority. Never switch
     # automatically on a transient Redis error.
     DISTRIBUTED_LOCK_BACKEND: str = field(

@@ -1213,7 +1213,8 @@ async def test_stale_message_listener_blocks_help_until_cleared():
     if not getattr(sys.modules.get("pyromod"), "__file__", None):
         pytest.skip("real pyromod package required")
 
-    from pyrogram import Client, filters
+    from pyrogram import filters
+    from pyromod import Client
     from pyromod.types import ListenerTypes
 
     from app.handlers import register_all
@@ -1232,7 +1233,7 @@ async def test_stale_message_listener_blocks_help_until_cleared():
         in_memory=True,
     )
     register_all(bot, None)
-    await bot.start()
+    # Listener registration is local; starting the client would contact Telegram.
 
     chat_id = -1003740677405
     message_id = 406
@@ -1256,10 +1257,18 @@ async def test_stale_message_listener_blocks_help_until_cleared():
     query = _dispatch_query(f"{CB['HELP_PROMOTE']}:U{HELP_USER_ID}", HELP_USER_ID)
     query.message.id = message_id
     query.message.chat.id = chat_id
+    query.answer = AsyncMock()
 
-    handler, _group = _find_help_callback_handler(bot)
-    assert handler is not None
+    from app.handlers.help_center import _find_help_callback_handlers
+    handler = next(h for _, name, h in _find_help_callback_handlers(bot) if name == "help_route_promote")
+    # Prove a listener was actually installed, and that the registered handler
+    # uses the patched method rather than a copied upstream implementation.
+    assert not task.done()
+    assert getattr(handler.check, "_musicbot_patched", False)
+    listener_matches, listener = await handler.check_if_has_matching_listener(bot, query)
+    assert listener is not None and not listener_matches
     assert await handler.check(bot, query) is True
+    query.answer.assert_not_awaited()
 
     assert await safe_stop_message_callback_listeners(bot, chat_id, message_id) is True
     assert await safe_stop_chat_callback_listeners(bot, chat_id) is True
@@ -1270,7 +1279,7 @@ async def test_stale_message_listener_blocks_help_until_cleared():
         await task
     except asyncio.CancelledError:
         pass
-    await bot.stop()
+
 
 
 def _flatten(d, prefix=""):

@@ -127,6 +127,11 @@ async def _resolve_call_py(
     resolved = await HelperPyTgCallsPool.get_for_chat(chat_id, helper_id=helper_id)
     if resolved is not None:
         return resolved
+    from app.config.settings import settings
+    if settings.HELPER_COORDINATION_REDIS_URL:
+        # A caller-supplied engine cannot establish ownership in the shared
+        # authority. Never bypass a failed/missing helper claim.
+        return None
     if fallback is not None and not call_py_is_bot_session(fallback):
         return fallback
     return None
@@ -1258,7 +1263,12 @@ class CallService:
         if active_call_py is None:
             return False
 
-        if _repeat_states.get(chat_id, False) and chat_id in _active_calls:
+        # A previous transport success may have outlived a DB outage.
+        # Never skip another item until its acknowledgment is reconciled.
+        if not await _acknowledge_started_item(chat_id):
+            return False
+
+        if CallService.get_repeat_state(chat_id) and chat_id in _active_calls:
             source = _active_calls[chat_id].get("source")
             media_type = _active_calls[chat_id].get("media_type", "audio")
             if source:
@@ -1293,13 +1303,10 @@ class CallService:
                             _active_calls[chat_id]["speed_percent"] = PLAYBACK_SPEED_DEFAULT
                             _set_position_anchor(chat_id, position_seconds=0)
                         return True
-                except Exception:
-                    logger.debug("Repeat replay failed for %s, falling through", chat_id)
+                except Exception as exc:
+                    logger.warning("Repeat replay failed for %s (%s); queue retained", chat_id, type(exc).__name__)
+                return False
 
-        # A previous transport success may have outlived a DB outage.
-        # Never skip another item until its acknowledgment is reconciled.
-        if not await _acknowledge_started_item(chat_id):
-            return False
         _cancel_prefetch(chat_id)
 
         next_item = None

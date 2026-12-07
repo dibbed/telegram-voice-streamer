@@ -51,7 +51,14 @@ def _fix_pyromod_listener_veto_on_matching_handler() -> None:
     except ImportError:
         return
 
-    if getattr(PyromodCQH.check, "_musicbot_patched", False):
+    # Pyromod copies methods onto Pyrogram's handler class when imported.
+    # Updating its donor class afterwards does not update that copied method.
+    targets = (
+        PyromodCQH,
+        pyrogram.handlers.callback_query_handler.CallbackQueryHandler,
+        pyrogram.handlers.CallbackQueryHandler,
+    )
+    if all(getattr(cls.check, "_musicbot_patched", False) for cls in targets):
         return
 
     async def _check(self, client, query):
@@ -97,7 +104,8 @@ def _fix_pyromod_listener_veto_on_matching_handler() -> None:
         return listener_does_match or handler_does_match
 
     _check._musicbot_patched = True
-    PyromodCQH.check = _check
+    for cls in targets:
+        cls.check = _check
 
 
 _fix_pyromod_listener_veto_on_matching_handler()

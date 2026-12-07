@@ -38,7 +38,9 @@ def test_stream_end_uses_in_memory_repeat_not_repeat_mode_column():
 
     source = inspect.getsource(pool_mod.register_stream_end_handler)
     assert "repeat_mode" not in source
-    assert "CallService.get_repeat_state" in source
+    from app.services.call_service import CallService
+    assert "CallService.play_next" in source
+    assert "CallService.get_repeat_state" in inspect.getsource(CallService.play_next)
 
 
 @pytest.mark.asyncio
@@ -107,8 +109,8 @@ async def test_stream_end_repeat_replays_when_in_memory_state_enabled():
         ):
             await handler(None, update)
 
-        join_mock.assert_awaited_once()
-        play_next_mock.assert_not_awaited()
+        join_mock.assert_not_awaited()
+        play_next_mock.assert_awaited_once_with(None, chat_id)
     finally:
         CallService.set_repeat_state(chat_id, False)
 

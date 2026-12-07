@@ -405,9 +405,8 @@ class HelperPoolService:
                 return HelperJoinResult(ok=False, reason="invite_link_failed")
 
             logger.info(
-                "helper join invite prepared chat_id=%s invite_link=%s",
+                "helper join invite prepared chat_id=%s",
                 chat_id,
-                invite_link,
             )
             settle_seconds = max(0.0, float(settings.HELPER_JOIN_INVITE_SETTLE_SECONDS))
             logger.info(
