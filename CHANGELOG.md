@@ -1,5 +1,13 @@
 # Changelog
 
+## Reliability audit (unreleased)
+
+- Serialize queue mutations and local playback transitions; harden helper lifecycle and atomic FFmpeg output.
+- Detect runtime lease failures and preserve seek anchors across normal shutdown and recovery.
+- Reject failed manual database backups and restore SQL errors; require stopped service for migration.
+- Add bounded workload and offline panel preview artifacts, disposable failure probes and proposed beta gates.
+- Update cryptography to 50.0.0 for the newly reported advisory. Published alpha remains unchanged.
+
 ## [Unreleased] - 2026-12-07
 
 ### Fixed
