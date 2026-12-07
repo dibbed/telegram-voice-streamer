@@ -3,11 +3,17 @@
 [![CI](https://github.com/dibbed/telegram-voice-streamer/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/dibbed/telegram-voice-streamer/actions/workflows/test.yml)
 [![Nightly tests](https://github.com/dibbed/telegram-voice-streamer/actions/workflows/nightly.yml/badge.svg?branch=main)](https://github.com/dibbed/telegram-voice-streamer/actions/workflows/nightly.yml)
 [![License: MIT](https://img.shields.io/github/license/dibbed/telegram-voice-streamer)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/dibbed/telegram-voice-streamer?style=flat)](https://github.com/dibbed/telegram-voice-streamer/stargazers)
+[![PyPI](https://img.shields.io/pypi/v/telegram-voice-streamer)](https://pypi.org/project/telegram-voice-streamer/)
 
 Self-hosted Telegram music and video streaming bot for voice chats, with helper-account pooling, playback recovery, group administration, and subscription-credit management. Written in asynchronous Python using Kurigram, PyTgCalls, PostgreSQL, Redis and FFmpeg.
 
 **Project status:** active development. Automated tests cover substantial behavior, but mock-based results are not a production SLA, security certification, or capacity benchmark. Live Telegram playback and infrastructure fault-injection require a separate staging environment. See [validation](docs/operations/validation.md) and [staging](docs/deployment/staging_validation.md).
+
+[Native Ubuntu setup](docs/deployment/server_native_deployment.md) · [PyPI alpha package](docs/PYPI.md) · [Commands and panels](docs/features/commands-and-panels.md)
+
+![Telegram Voice Streamer overview card](docs/media/social-preview.png)
+
+For the application package, install into a dedicated Linux Python 3.11/3.12 environment. Read the [PyPI prerequisites](docs/PYPI.md), including the explicit Pyromod installation and database/media dependencies, before attempting playback. The native installer remains the recommended deployment path. No hosted bot or live capacity guarantee is implied.
 
 ## What it does
 
@@ -101,3 +107,6 @@ CI and Nightly report actual workflow status and upload JUnit results when avail
 Bug reports and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) before sharing logs or configuration.
 
 Maintained by [Ali Khalili (@dibbed)](https://github.com/dibbed). Licensed under [MIT](LICENSE).
+
+
+[Start here: use cases, examples and limitations](docs/START_HERE.md)
