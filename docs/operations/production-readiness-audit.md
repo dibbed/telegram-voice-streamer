@@ -76,7 +76,7 @@ These are proposed acceptance targets, not measured production guarantees. Agree
 | Security | Secret/history scan, exact dependency audit, session and backup permissions, authorization matrix, credential rotation procedure, independent review of residual high risks. Resolve genuine advisories on the shipped release; do not dismiss stale alerts without evidence. |
 | Release | Reproducible wheel/sdist, versioned artifacts, source revision, checksums/attestations, limitations, migration instructions, changelog, and signed-off staging report. Never label production-ready solely because CI passes. |
 
-The branch is not a beta or production release. The published package stays 0.1.0 until a separately reviewed release is authorized.
+The reliability update remains alpha; release 0.1.1 includes the reviewed fixes, but does not establish production readiness.
 
 ## Follow-up reliability hardening
 
