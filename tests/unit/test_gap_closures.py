@@ -33,7 +33,7 @@ DATABASE_URL = "sqlite+aiosqlite:///./.pytest-test-mode.db"
 @pytest.fixture
 def _patch_session():
     """Patch async_session to use a NullPool engine, avoiding event-loop issues."""
-    _engine = create_async_engine(DATABASE_URL, poolclass=NullPool)
+    _engine = create_async_engine(os.environ.get("DATABASE_URL", DATABASE_URL), poolclass=NullPool)
     _session = async_sessionmaker(_engine, class_=AsyncSession, expire_on_commit=False)
 
     import app.utils.cache as cache_mod

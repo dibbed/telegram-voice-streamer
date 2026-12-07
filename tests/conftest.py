@@ -41,19 +41,17 @@ def _assert_safe_test_redis_url(url: str, *, allow_external: bool) -> None:
     wizard state). Deployed instances default to db 0, so a test run must never
     point there by accident.
     """
-    if allow_external:
-        return
     try:
         index = int(make_url(url).database or "0")
-    except Exception:
-        return
-    if index in _BLOCKED_TEST_REDIS_DB_INDEXES:
+    except Exception as exc:
+        raise RuntimeError("Invalid test Redis URL") from exc
+    if index != _TEST_REDIS_DB_INDEX:
         raise RuntimeError(
-            f"Refusing to run tests against Redis db {index}: deployed instances "
-            "use it and this suite flushes the database it connects to. Use db "
-            f"{_TEST_REDIS_DB_INDEX} (the default), or set ALLOW_EXTERNAL_REDIS=1 "
-            "to override deliberately."
+            f"Refusing to run tests against Redis db {index}: only reserved db 15 is permitted."
         )
+    host = make_url(url).host
+    if allow_external and host not in {"localhost", "127.0.0.1", "::1"}:
+        raise RuntimeError("Real Redis tests require a loopback disposable service.")
 
 
 def _assert_safe_test_database_url(url: str, *, allow_external: bool) -> None:
@@ -73,6 +71,12 @@ def _assert_safe_test_database_url(url: str, *, allow_external: bool) -> None:
             "PostgreSQL test databases require ALLOW_EXTERNAL_TEST_DB=1 and a disposable "
             "DATABASE_URL. Use TEST_MODE=1 for the default SQLite test path."
         )
+
+    parsed = make_url(url)
+    if parsed.host not in {"localhost", "127.0.0.1", "::1"} or not (
+        db_name == "musicbot_disposable" or db_name.endswith("_test")
+    ):
+        raise RuntimeError("PostgreSQL tests require a loopback database named musicbot_disposable or *_test.")
 
 
 os.environ.setdefault("MUSICBOT_DOTENV_OVERRIDE", "false")
@@ -126,10 +130,15 @@ if _USE_LOCAL_SQLITE:
     _sqlite_test_db = make_url(os.environ["DATABASE_URL"]).database
     if _sqlite_test_db and _sqlite_test_db != ":memory:":
         _sqlite_test_db = os.path.abspath(_sqlite_test_db)
-        if os.path.isfile(_sqlite_test_db):
-            os.remove(_sqlite_test_db)
+        path = Path(_sqlite_test_db)
+        if path.parent != Path.cwd().resolve() or not path.name.startswith(".pytest-") or path.suffix != ".db" or path.is_symlink():
+            raise RuntimeError("SQLite tests require a disposable .pytest-*.db in the working directory.")
+        if path.is_file():
+            path.unlink()
 
-if "pyromod" not in sys.modules:
+if _env_true("REAL_PYROMOD_TEST"):
+    import pyromod
+elif "pyromod" not in sys.modules:
     pyromod_module = ModuleType("pyromod")
     pyromod_exceptions = ModuleType("pyromod.exceptions")
 

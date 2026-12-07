@@ -81,6 +81,24 @@ jobs:
           TEST_MODE: '1'
           ALLOW_EXTERNAL_TEST_DB: '1'
         run: python -m pytest tests/unit/test_batch2.py::TestG30AdvisoryLockBackend -q --junitxml=reports/postgres-locks.xml
+      - name: Previously skipped PostgreSQL and partition tests
+        env:
+          TEST_MODE: '1'
+          ALLOW_EXTERNAL_TEST_DB: '1'
+          DATABASE_URL: postgresql+asyncpg://ci:ci-disposable-only@127.0.0.1:5432/musicbot_disposable
+        run: |
+          docker exec "${{ job.services.postgres.id }}" psql -U ci -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE musicbot_disposable'
+          python scripts/run_disposable_alembic_check.py
+          python -m pytest tests/integration/test_helper_atomic_reservation_disposable_phase2d5c.py tests/unit/test_credit_history_reconcile.py tests/unit/test_gap_closures.py::TestCreditHistoryPartition tests/unit/test_batch4.py::TestG6Migration::test_dry_run_empty_db -q --junitxml=reports/postgres-specialized.xml
+          python -c "import xml.etree.ElementTree as E; r=E.parse('reports/postgres-specialized.xml'); assert len(r.findall('.//testcase')) >= 17; assert not r.findall('.//skipped')"
+      - name: Real Pyromod offline listener regression
+        env:
+          REAL_PYROMOD_TEST: '1'
+          TEST_MODE: '1'
+          DATABASE_URL: sqlite+aiosqlite:///./.pytest-real-pyromod.db
+        run: |
+          python -m pytest tests/handlers/test_help_center.py::test_stale_message_listener_blocks_help_until_cleared -q --junitxml=reports/pyromod-listener.xml
+          python -c "import xml.etree.ElementTree as E; r=E.parse('reports/pyromod-listener.xml'); assert len(r.findall('.//testcase')) == 1 and not r.findall('.//skipped')"
       - name: Redis real lock contention and expired owner protection
         env:
           TEST_MODE: '0'

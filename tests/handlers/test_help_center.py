@@ -1213,7 +1213,8 @@ async def test_stale_message_listener_blocks_help_until_cleared():
     if not getattr(sys.modules.get("pyromod"), "__file__", None):
         pytest.skip("real pyromod package required")
 
-    from pyrogram import Client, filters
+    from pyrogram import filters
+    from pyromod import Client
     from pyromod.types import ListenerTypes
 
     from app.handlers import register_all
@@ -1232,7 +1233,7 @@ async def test_stale_message_listener_blocks_help_until_cleared():
         in_memory=True,
     )
     register_all(bot, None)
-    await bot.start()
+    # Listener registration is local; starting the client would contact Telegram.
 
     chat_id = -1003740677405
     message_id = 406
@@ -1270,7 +1271,7 @@ async def test_stale_message_listener_blocks_help_until_cleared():
         await task
     except asyncio.CancelledError:
         pass
-    await bot.stop()
+
 
 
 def _flatten(d, prefix=""):
