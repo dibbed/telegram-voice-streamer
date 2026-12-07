@@ -115,7 +115,9 @@ def test_stream_end_handler_reads_get_repeat_state():
     from app.services import helper_pytgcalls_pool as pool_mod
 
     source = inspect.getsource(pool_mod.register_stream_end_handler)
-    assert "CallService.get_repeat_state" in source
+    from app.services.call_service import CallService
+    assert "CallService.play_next" in source
+    assert "CallService.get_repeat_state" in inspect.getsource(CallService.play_next)
     assert "repeat_mode" not in source
 
 
@@ -138,8 +140,8 @@ async def test_stream_end_replays_when_repeat_on():
     ):
         await handler(None, update)
 
-    join_mock.assert_awaited_once()
-    play_next_mock.assert_not_awaited()
+    join_mock.assert_not_awaited()
+    play_next_mock.assert_awaited_once_with(None, chat_id)
 
 
 @pytest.mark.asyncio

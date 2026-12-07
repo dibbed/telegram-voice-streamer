@@ -210,7 +210,8 @@ class HelperPyTgCallsPool:
     @staticmethod
     async def get_client_for_helper(helper_id: int) -> Any | None:
         """Return the started helper Pyrogram client for *helper_id*."""
-        await HelperPyTgCallsPool.get_for_helper(helper_id)
+        if await HelperPyTgCallsPool.get_for_helper(helper_id) is None:
+            return None
         runtime = _POOL.get(helper_id)
         return runtime.client if runtime is not None else None
 
@@ -257,10 +258,10 @@ async def _start_helper_runtime(helper_id: int) -> Any | None:
         async with _POOL_LOCK:
             _POOL[helper_id] = runtime
     except asyncio.CancelledError:
-        await _safe_stop_call_py(call_py)
+        voice_stopped = await _safe_stop_call_py(call_py)
         disconnected = await _safe_stop_client(client)
         if lease is not None:
-            await lease.close(disconnected=disconnected)
+            await lease.close(disconnected=voice_stopped and disconnected)
         raise
     except Exception as exc:
         logger.warning(
@@ -268,10 +269,10 @@ async def _start_helper_runtime(helper_id: int) -> Any | None:
             helper_id,
             safe_exc_name(exc),
         )
-        await _safe_stop_call_py(call_py)
+        voice_stopped = await _safe_stop_call_py(call_py)
         disconnected = await _safe_stop_client(client)
         if lease is not None:
-            await lease.close(disconnected=disconnected)
+            await lease.close(disconnected=voice_stopped and disconnected)
         return None
 
     logger.info("helper PyTgCalls started helper_id=%s", helper_id)
@@ -280,23 +281,45 @@ async def _start_helper_runtime(helper_id: int) -> Any | None:
 
 async def _stop_runtime(runtime: _HelperRuntime) -> None:
     """Stop a pooled helper runtime."""
-    await _safe_stop_call_py(runtime.call_py)
+    voice_stopped = await _safe_stop_call_py(runtime.call_py)
     disconnected = await _safe_stop_client(runtime.client)
     if runtime.account_lease is not None:
-        await runtime.account_lease.close(disconnected=disconnected)
+        await runtime.account_lease.close(disconnected=voice_stopped and disconnected)
     logger.info("helper PyTgCalls stopped helper_id=%s", runtime.helper_id)
 
 
-async def _safe_stop_call_py(call_py: Any) -> None:
+async def _safe_stop_call_py(call_py: Any) -> bool:
+    """Verify shutdown using public voice-stack APIs; retain uncertain claims."""
+    if call_py is None:
+        return True
     stop = getattr(call_py, "stop", None)
-    if not callable(stop):
-        return
+    if callable(stop):
+        try:
+            result = stop()
+            if asyncio.iscoroutine(result):
+                await asyncio.wait_for(result, timeout=10)
+            return True
+        except Exception:
+            logger.warning("Helper voice engine stop failed")
+            return False
+
+    # PyTgCalls 3.x exposes an async calls property and leave_call, not stop().
+    # No private binding calls or closing the group's voice chat are required.
+    leave = getattr(call_py, "leave_call", None)
+    if not callable(leave):
+        return False
+
+    async def drain():
+        active = await call_py.calls
+        for chat_id in active:
+            await leave(chat_id)
+        return not bool(await call_py.calls)
+
     try:
-        result = stop()
-        if asyncio.iscoroutine(result):
-            await result
+        return await asyncio.wait_for(drain(), timeout=10)
     except Exception:
-        logger.debug("helper PyTgCalls stop failed", exc_info=True)
+        logger.warning("Helper voice calls could not be verified stopped")
+        return False
 
 
 async def _safe_stop_client(client: Any) -> bool:

@@ -1263,7 +1263,7 @@ class CallService:
         if not await _acknowledge_started_item(chat_id):
             return False
 
-        if _repeat_states.get(chat_id, False) and chat_id in _active_calls:
+        if CallService.get_repeat_state(chat_id) and chat_id in _active_calls:
             source = _active_calls[chat_id].get("source")
             media_type = _active_calls[chat_id].get("media_type", "audio")
             if source:
@@ -1298,8 +1298,9 @@ class CallService:
                             _active_calls[chat_id]["speed_percent"] = PLAYBACK_SPEED_DEFAULT
                             _set_position_anchor(chat_id, position_seconds=0)
                         return True
-                except Exception:
-                    logger.debug("Repeat replay failed for %s, falling through", chat_id)
+                except Exception as exc:
+                    logger.warning("Repeat replay failed for %s (%s); queue retained", chat_id, type(exc).__name__)
+                return False
 
         _cancel_prefetch(chat_id)
 
