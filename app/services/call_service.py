@@ -1258,6 +1258,11 @@ class CallService:
         if active_call_py is None:
             return False
 
+        # A previous transport success may have outlived a DB outage.
+        # Never skip another item until its acknowledgment is reconciled.
+        if not await _acknowledge_started_item(chat_id):
+            return False
+
         if _repeat_states.get(chat_id, False) and chat_id in _active_calls:
             source = _active_calls[chat_id].get("source")
             media_type = _active_calls[chat_id].get("media_type", "audio")
@@ -1296,10 +1301,6 @@ class CallService:
                 except Exception:
                     logger.debug("Repeat replay failed for %s, falling through", chat_id)
 
-        # A previous transport success may have outlived a DB outage.
-        # Never skip another item until its acknowledgment is reconciled.
-        if not await _acknowledge_started_item(chat_id):
-            return False
         _cancel_prefetch(chat_id)
 
         next_item = None

@@ -676,6 +676,9 @@ if [[ "$ACTION" != "install" && "$ACTION" != "upgrade" ]]; then
     exit 0
 fi
 
+if systemctl is-active --quiet "$UNIT_NAME"; then
+    fail "Stop $UNIT_NAME and verify a backup before installing or upgrading its files."
+fi
 check_live_port "$HEALTH_PORT"
 check_live_port "$METRICS_PORT"
 
@@ -724,6 +727,8 @@ copy_release() {
         rsync -a --delete \
             --exclude='.git/' \
             --exclude='.env' \
+            --exclude='.env.*' \
+            --exclude='app/config.env.superseded.*' --exclude='app/config.env.migrated.*' --exclude='app/config.env.disposable' \
             --exclude='app/config.env' \
             --exclude='config.env' \
             --exclude='venv/' \

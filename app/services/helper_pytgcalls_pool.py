@@ -14,6 +14,8 @@ from weakref import WeakValueDictionary
 
 from sqlalchemy import select
 
+from app.config.settings import settings
+from app.services.helper_account_lease import HelperAccountLease
 from app.database.engine import async_session
 from app.database.models import HelperChatBinding
 from app.services.helper_pool_service import HelperPoolService
@@ -38,6 +40,7 @@ class _HelperRuntime:
     client: Any
     call_py: Any
     stream_end_registered: bool = False
+    account_lease: HelperAccountLease | None = None
 
 
 _POOL: dict[int, _HelperRuntime] = {}
@@ -104,18 +107,13 @@ def register_stream_end_handler(call_py: Any) -> None:
             return
         try:
             active = CallService.get_active_calls().get(chat_id)
-            if active and active.get("helper_id") is not None:
+            if not active:
+                return  # delayed event after stop must not restart a queue
+            if active.get("helper_id") is not None:
                 runtime = HelperPyTgCallsPool.peek_runtime(int(active["helper_id"]))
                 if runtime is None or runtime.call_py is not call_py:
                     return
-            if CallService.get_repeat_state(chat_id):
-                active = CallService.get_active_calls().get(chat_id)
-                if active:
-                    source = active.get("source")
-                    mtype = active.get("media_type", "audio")
-                    if source:
-                        await CallService.join_voice_chat(None, chat_id, source, mtype)
-                        return
+            # One transition path owns repeat and pending queue acknowledgments.
             await CallService.play_next(None, chat_id)
         except Exception:
             logger.exception("on_stream_end error for chat %s", chat_id)
@@ -170,6 +168,9 @@ class HelperPyTgCallsPool:
                 return None
             runtime = _POOL.get(helper_id)
             if runtime is not None:
+                if runtime.account_lease is not None and not await runtime.account_lease.verify():
+                    logger.error("Shared helper ownership could not be verified")
+                    return None
                 return runtime.call_py
             return await _start_helper_runtime(helper_id)
 
@@ -231,9 +232,19 @@ async def _start_helper_runtime(helper_id: int) -> Any | None:
         helper,
     )
     call_py = None
+    lease = None
     try:
+        if settings.HELPER_COORDINATION_REDIS_URL:
+            user_id = getattr(helper, "tg_user_id", None)
+            lease = await HelperAccountLease.acquire(settings.HELPER_COORDINATION_REDIS_URL, user_id)
         call_py = PyTgCalls(client)
         await client.start()
+        if lease is not None:
+            if getattr(getattr(client, "me", None), "id", None) != user_id:
+                raise RuntimeError("Helper identity differs from registered account")
+            if not await lease.verify():
+                raise RuntimeError("Shared helper ownership lost during startup")
+            lease.start_monitor()
         await call_py.start()
         register_stream_end_handler(call_py)
         runtime = _HelperRuntime(
@@ -241,12 +252,15 @@ async def _start_helper_runtime(helper_id: int) -> Any | None:
             client=client,
             call_py=call_py,
             stream_end_registered=True,
+            account_lease=lease,
         )
         async with _POOL_LOCK:
             _POOL[helper_id] = runtime
     except asyncio.CancelledError:
         await _safe_stop_call_py(call_py)
-        await _safe_stop_client(client)
+        disconnected = await _safe_stop_client(client)
+        if lease is not None:
+            await lease.close(disconnected=disconnected)
         raise
     except Exception as exc:
         logger.warning(
@@ -255,7 +269,9 @@ async def _start_helper_runtime(helper_id: int) -> Any | None:
             safe_exc_name(exc),
         )
         await _safe_stop_call_py(call_py)
-        await _safe_stop_client(client)
+        disconnected = await _safe_stop_client(client)
+        if lease is not None:
+            await lease.close(disconnected=disconnected)
         return None
 
     logger.info("helper PyTgCalls started helper_id=%s", helper_id)
@@ -265,7 +281,9 @@ async def _start_helper_runtime(helper_id: int) -> Any | None:
 async def _stop_runtime(runtime: _HelperRuntime) -> None:
     """Stop a pooled helper runtime."""
     await _safe_stop_call_py(runtime.call_py)
-    await _safe_stop_client(runtime.client)
+    disconnected = await _safe_stop_client(runtime.client)
+    if runtime.account_lease is not None:
+        await runtime.account_lease.close(disconnected=disconnected)
     logger.info("helper PyTgCalls stopped helper_id=%s", runtime.helper_id)
 
 
@@ -281,13 +299,15 @@ async def _safe_stop_call_py(call_py: Any) -> None:
         logger.debug("helper PyTgCalls stop failed", exc_info=True)
 
 
-async def _safe_stop_client(client: Any) -> None:
+async def _safe_stop_client(client: Any) -> bool:
     stop = getattr(client, "stop", None)
     if not callable(stop):
-        return
+        return False
     try:
         result = stop()
         if asyncio.iscoroutine(result):
-            await result
+            await asyncio.wait_for(result, timeout=10)
+        return getattr(client, "is_connected", None) is not True
     except Exception:
-        logger.debug("helper Pyrogram client stop failed", exc_info=True)
+        logger.debug("helper Pyrogram client stop failed")
+        return getattr(client, "is_connected", None) is False

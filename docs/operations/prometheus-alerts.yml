@@ -1,0 +1,26 @@
+# Example rules for a private Prometheus scrape job. Operator must configure
+# scrape targets, Alertmanager, routes and thresholds. No public endpoints.
+groups:
+  - name: telegram-voice-streamer
+    rules:
+      - alert: StreamerScrapeUnavailable
+        expr: up{job="telegram-voice-streamer"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Streamer metrics endpoint unavailable
+      - alert: StreamerRuntimeNotReady
+        expr: musicbot_runtime_ready == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Runtime startup or ownership check not ready
+      - alert: StreamerPendingQueueAcknowledgment
+        expr: musicbot_queue_ack_pending > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Playback acknowledgment pending; inspect database connectivity
