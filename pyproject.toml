@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "telegram-voice-streamer"
+version = "0.1.0"
+description = "Self-hosted Telegram audio and video streaming bot"
+readme = "docs/PYPI.md"
+requires-python = ">=3.11,<3.13"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Ali Khalili"}]
+keywords = ["telegram", "voice-chat", "music-bot", "streaming", "asyncio"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Multimedia :: Sound/Audio",
+]
+dynamic = ["dependencies"]
+
+[project.urls]
+Homepage = "https://github.com/dibbed/telegram-voice-streamer"
+Repository = "https://github.com/dibbed/telegram-voice-streamer"
+Issues = "https://github.com/dibbed/telegram-voice-streamer/issues"
+Documentation = "https://github.com/dibbed/telegram-voice-streamer/tree/main/docs"
+Changelog = "https://github.com/dibbed/telegram-voice-streamer/blob/main/CHANGELOG.md"
+
+[project.scripts]
+telegram-voice-streamer = "app.cli:main"
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app", "app.config", "app.database", "app.database.migrations", "app.database.migrations.versions", "app.handlers", "app.repositories", "app.runtime", "app.services", "app.tools", "app.utils"]
+namespaces = true
+
+[tool.setuptools.package-data]
+app = ["alembic.ini", "config.env.example", "assets/*.json", "resources/i18n/*.json", "resources/i18n/*/*.json", "resources/i18n/*/*/*.json", "database/migrations/script.py.mako"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["app/requirements.txt", "requirements-voice.txt"]}

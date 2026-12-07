@@ -1,0 +1,15 @@
+include README.md LICENSE pyproject.toml requirements-voice.txt
+include docs/PYPI.md
+include app/requirements.txt
+include app/alembic.ini app/config.env.example
+include app/database/migrations/script.py.mako
+recursive-include app/assets *.json
+recursive-include app/resources/i18n *.json
+prune tests
+prune app/sessions
+prune app/logs
+prune app/downloads
+prune app/var
+prune .github
+global-exclude *.pyc *.pyo *.session *.session-journal *.session_string *.db *.sqlite *.sqlite3 *.sql *.sql.gz *.rdb *.log *.pem *.key
+global-exclude .env .env.* config.env *cookies*.txt
