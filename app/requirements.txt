@@ -24,9 +24,9 @@ yt-dlp>=2024.3.10
 yt-dlp-ejs>=0.8.0,<0.9
 
 # ── Utilities ────────────────────────────────────────────────────────
-python-dotenv==1.0.1
+python-dotenv==1.2.2
 loguru==0.7.2
 jdatetime==4.1.1
-cryptography==42.0.5
-aiohttp==3.9.5
+cryptography==49.0.0
+aiohttp==3.14.4
 aiofiles==23.2.1

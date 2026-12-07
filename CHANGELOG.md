@@ -16,6 +16,8 @@
 - Always validate explicit test database URLs, including with TEST_MODE=1.
 - Exclude credentials and runtime state from Docker build context; remove default Compose database password and public database/Redis port mappings. Container runtime remains unverified.
 
+- Update aiohttp, cryptography and python-dotenv to versions covering the open Dependabot advisories; use one canonical runtime requirements manifest.
+
 ### CI and documentation
 - Rename the public repository to Telegram Voice Streamer; retain existing runtime instance IDs, Redis namespaces and database identities. Replace unsupported marketing claims and static statistics with live GitHub badges and accurate validation boundaries.
 - Replace the static success badge with live workflow badges and upload JUnit reports even after test failures. Run the full suite by default in nightly CI.
