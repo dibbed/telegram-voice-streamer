@@ -45,20 +45,22 @@ def test_stream_end_uses_in_memory_repeat_not_repeat_mode_column():
 async def test_now_playing_keyboard_reflects_repeat_state():
     from app.services.call_service import CallService
     from app.utils.ui import CB, KeyboardFactory
+    from app.utils.i18n import t
 
     chat_id = -900001
     CallService.set_repeat_state(chat_id, True)
     try:
         kb_on = KeyboardFactory.now_playing_controls("fa", repeat_on=CallService.get_repeat_state(chat_id))
-        labels_on = [btn.text for row in kb_on.inline_keyboard for btn in row]
-        assert any("فعال" in text for text in labels_on)
+        repeat_on = next(btn for row in kb_on.inline_keyboard for btn in row
+                         if btn.callback_data == CB["PB_REPEAT_TOGGLE"])
+        assert repeat_on.text == t("fa", "playback.controls.repeat_on")
     finally:
         CallService.set_repeat_state(chat_id, False)
 
     kb_off = KeyboardFactory.now_playing_controls("fa", repeat_on=CallService.get_repeat_state(chat_id))
-    labels_off = [btn.text for row in kb_off.inline_keyboard for btn in row]
-    assert any(btn.callback_data == CB["PB_REPEAT_TOGGLE"] for row in kb_off.inline_keyboard for btn in row)
-    assert any("خاموش" in text for text in labels_off)
+    repeat_off = next(btn for row in kb_off.inline_keyboard for btn in row
+                      if btn.callback_data == CB["PB_REPEAT_TOGGLE"])
+    assert repeat_off.text == t("fa", "playback.controls.repeat_off")
 
 
 def _register_stream_end_handler():

@@ -18,6 +18,7 @@ from app.database.models import (
     User,
 )
 from app.repositories import group_text_call_command_repo as repo
+from app.utils.i18n import t
 
 
 class _RecorderBot:
@@ -197,7 +198,7 @@ async def test_set_title_without_active_call_does_not_persist_fake_success():
 
     assert await _read_bot_setting(repo.setting_key(chat_id, repo.SETTING_TITLE)) is None
     message.reply.assert_awaited_once()
-    assert "کال فعالی" in message.reply.await_args.args[0]
+    assert message.reply.await_args.args[0] == t("fa", "group_text_call.no_active_call")
 
 
 @pytest.mark.asyncio

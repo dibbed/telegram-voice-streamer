@@ -101,8 +101,14 @@ async def test_now_playing_keyboard_uses_get_repeat_state():
         AsyncMock(return_value=True),
     ):
         kb = await build_now_playing_controls("fa", chat_id)
-    labels = [btn.text for row in kb.inline_keyboard for btn in row]
-    assert any("فعال" in text for text in labels)
+    from app.utils.i18n import t
+    from app.utils.ui import CB
+
+    repeat_button = next(
+        btn for row in kb.inline_keyboard for btn in row
+        if btn.callback_data == CB["PB_REPEAT_TOGGLE"]
+    )
+    assert repeat_button.text == t("fa", "playback.controls.repeat_on")
 
 
 def test_stream_end_handler_reads_get_repeat_state():
@@ -115,7 +121,7 @@ def test_stream_end_handler_reads_get_repeat_state():
 
 @pytest.mark.asyncio
 async def test_stream_end_replays_when_repeat_on():
-    from tests.test_playback_repeat_state_phaseb1 import _register_stream_end_handler
+    from tests.integration.test_playback_repeat_state_phaseb1 import _register_stream_end_handler
     from app.services.call_service import CallService
 
     chat_id = -710007
@@ -138,7 +144,7 @@ async def test_stream_end_replays_when_repeat_on():
 
 @pytest.mark.asyncio
 async def test_stream_end_play_next_when_repeat_off():
-    from tests.test_playback_repeat_state_phaseb1 import _register_stream_end_handler
+    from tests.integration.test_playback_repeat_state_phaseb1 import _register_stream_end_handler
     from app.services.call_service import CallService
 
     chat_id = -710008
@@ -259,6 +265,7 @@ async def test_stale_grp_repeat_does_not_change_repeat_state():
     cs = SimpleNamespace(vote_skip_enabled=False)
     with (
         patch("app.utils.decorators.is_developer", return_value=True),
+        patch("app.handlers.group_panel.group_runtime_state_service.require_active_group", AsyncMock(return_value=True)),
         patch("app.handlers.group_panel.allow_group_chat_settings_change", AsyncMock(return_value=True)),
         patch("app.handlers.group_panel.settings_repo.get_chat_settings", AsyncMock(return_value=cs)),
         patch("app.handlers.group_panel.settings_repo.update_setting", AsyncMock()) as update_mock,

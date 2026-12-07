@@ -297,8 +297,12 @@ async def test_auth_key_unregistered_maps_to_auth_session_error():
 
 
 @pytest.mark.asyncio
-async def test_session_password_needed_moves_to_2fa_step_and_prompts_password():
+async def test_session_password_needed_moves_to_2fa_step_and_prompts_password(monkeypatch):
+    from cryptography.fernet import Fernet
     from pyrogram.errors import SessionPasswordNeeded
+    from app.services.helper_pool_service import HelperPoolService
+
+    monkeypatch.setattr(settings, "HELPER_SESSION_KEY_CURRENT", Fernet.generate_key().decode())
     from app.handlers.helper_otp_wizard import _handle_code
 
     redis = _FakeRedis()
@@ -311,7 +315,7 @@ async def test_session_password_needed_moves_to_2fa_step_and_prompts_password():
     raw = await redis.get(helper_otp_state_key(settings.DEVELOPER_ID))
     saved = json.loads(raw or "{}")
     assert saved["step"] == "awaiting_2fa"
-    assert "pending_session_enc" in saved
+    assert HelperPoolService.decrypt_session(saved["pending_session_enc"]) == "BQ_partial_pending"
     assert t("fa", "admin.helpers.otp_ask_2fa") in msg.reply.call_args_list[-1].args[0]
     assert not helper_otp_pre_auth_registry.has(settings.DEVELOPER_ID)
 

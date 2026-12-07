@@ -75,11 +75,26 @@ shared Redis + PostgreSQL backend.
 | `cleanup_downloads` | No lock (local filesystem) | Each instance cleans its own downloads |
 | `health_check` | No lock (read-only) | Multiple health reports acceptable |
 
-## Fallback: Postgres Advisory Locks
+## Distributed lock authority
 
-When Redis is unavailable, `acquire_lock()` automatically falls back to
-`pg_try_advisory_lock()`.  The connection is kept alive until
-`release_lock()` calls `pg_advisory_unlock()` on the same connection.
+By default, `DISTRIBUTED_LOCK_BACKEND=redis` uses instance-scoped Redis locks.
+An outage fails closed: no new lock is issued, and callers must retry or report
+temporary unavailability. Automatic Redis-to-PostgreSQL failover is unsafe:
+a recovered Redis server can issue a lock while another worker holds a PostgreSQL
+lock for the same operation.
+
+For a deliberately PostgreSQL-backed deployment, set
+`DISTRIBUTED_LOCK_BACKEND=postgresql` consistently for every worker of the
+instance. This uses session-level `pg_try_advisory_lock()`, a unique ownership
+token, and `pg_advisory_unlock()` on the original connection. A failed
+unlock invalidates that connection rather than returning a potentially locked
+session to the pool. PostgreSQL advisory locks are not Redis TTL leases and
+hold a DB connection until release or session termination.
+
+Stop/drain **all** old workers before changing the backend or upgrading from
+the former automatic-fallback implementation. Never mix backends or old/new
+advisory lock identities for live workers of the same instance. PostgreSQL mode
+does not eliminate the application's separate Redis cache and state requirements.
 
 ## Rate Limiting for Telegram API
 

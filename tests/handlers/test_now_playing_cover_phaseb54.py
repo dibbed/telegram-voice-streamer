@@ -247,14 +247,16 @@ def test_search_remains_text_only():
     source = Path("app/handlers/search.py").read_text(encoding="utf-8")
     assert "reply_photo" not in source
     assert "cover_art_service" not in source
-    assert "edit_text" in source
+    assert "safe_edit_message" in source
+    assert "_safe_edit_search_playback_result" in source
 
 
 def test_tv_radio_remains_text_only():
     source = Path("app/handlers/tv_radio.py").read_text(encoding="utf-8")
     assert "reply_photo" not in source
     assert "cover_art_service" not in source
-    assert "edit_text" in source
+    assert "safe_edit_message" in source
+    assert "_safe_edit_stream_playback_result" in source
 
 
 def test_queue_on_busy_unchanged():

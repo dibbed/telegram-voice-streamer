@@ -252,7 +252,7 @@ async def test_group_clear_malformed_callbacks_do_not_crash(data: str):
     query.answer.assert_awaited_once_with(t("fa", "common.errors.invalid_callback"), show_alert=True)
 
 
-def test_favorites_button_label_no_longer_implies_direct_playback():
+def test_favorites_button_label_matches_direct_playback():
     labels = [
         btn.text
         for row in KeyboardFactory.now_playing_controls("en", repeat_on=False).inline_keyboard
@@ -260,7 +260,8 @@ def test_favorites_button_label_no_longer_implies_direct_playback():
         if btn.callback_data == CB["PB_FAV_PLAY"]
     ]
     assert labels == [t("en", "playback.controls.fav_play")]
-    assert "Play" not in labels[0]
+    assert "Play" in labels[0]
+    assert "پخش" in t("fa", "playback.controls.fav_play")
 
 
 @pytest.mark.asyncio

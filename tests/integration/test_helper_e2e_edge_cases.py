@@ -221,8 +221,13 @@ class TestTelegramAPIExceptions:
             assert "otp_fail_code" in reply_text or "کد" in reply_text or "code" in reply_text.lower()
 
     @pytest.mark.asyncio
-    async def test_sign_in_session_password_needed(self):
+    async def test_sign_in_session_password_needed(self, monkeypatch):
         """SessionPasswordNeeded → transition to 2FA step."""
+        from cryptography.fernet import Fernet
+        from app.config.settings import settings
+        from app.services.helper_pool_service import HelperPoolService
+
+        monkeypatch.setattr(settings, "HELPER_SESSION_KEY_CURRENT", Fernet.generate_key().decode())
         from app.handlers.helper_otp_wizard import _handle_code
         from app.services import helper_otp_pre_auth_registry
 
@@ -267,7 +272,7 @@ class TestTelegramAPIExceptions:
                 assert saved is not None
                 saved_state = json.loads(saved)
                 assert saved_state.get("step") == "awaiting_2fa"
-                assert saved_state.get("pending_session_enc")
+                assert HelperPoolService.decrypt_session(saved_state["pending_session_enc"]) == "BQ_partial_pending"
             finally:
                 await helper_otp_pre_auth_registry.evict(42, phase="test_cleanup")
 

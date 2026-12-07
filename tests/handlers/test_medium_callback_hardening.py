@@ -151,7 +151,9 @@ async def test_sudo_leave_installs_asks_for_confirmation_before_executing():
     callbacks = _callback_data_set(kb)
     assert f"{CB['SUDO_LEAVE_CONFIRM_PREFIX']}{settings.DEVELOPER_ID}" in callbacks
     assert f"{CB['SUDO_LEAVE_CANCEL_PREFIX']}{settings.DEVELOPER_ID}" in callbacks
-    assert redis.expiry[f"sudo_leave_confirm:{settings.DEVELOPER_ID}"] == 300
+    from app.utils.redis_keys import instance_key
+    assert redis.expiry[instance_key(f"sudo_leave_confirm:{settings.DEVELOPER_ID}")] == 300
+    assert f"sudo_leave_confirm:{settings.DEVELOPER_ID}" not in redis.expiry
 
 
 @pytest.mark.asyncio
@@ -294,7 +296,11 @@ async def test_valid_search_play_payload_still_works():
         user_id=600001,
         event_source=f"https://youtube.com/watch?v={video_id}",
     )
-    query.message.edit_text.assert_awaited_once_with(t("fa", "playback_cmd.playing_audio"))
+    query.message.edit_text.assert_awaited_once()
+    rendered = query.message.edit_text.await_args.args[0]
+    assert "موزیک در حال پخش" in rendered
+    assert "GroupUser" in rendered
+    assert CB["PB_REPEAT_TOGGLE"] in _callback_data_set(query.message.edit_text.await_args.kwargs["reply_markup"])
 
 
 @pytest.mark.asyncio

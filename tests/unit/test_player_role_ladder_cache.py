@@ -18,8 +18,12 @@ from app.utils.redis_keys import (
 )
 
 
-def test_player_role_redis_key_helpers() -> None:
-    prefix = "musicbot:test:"
+@pytest.mark.parametrize("instance_id", ["musicbot-a", "musicbot-b"])
+def test_player_role_redis_key_helpers(monkeypatch, instance_id) -> None:
+    from app.config.settings import settings
+
+    prefix = f"musicbot:{instance_id}:"
+    monkeypatch.setattr(settings, "REDIS_NAMESPACE", prefix)
     assert player_owner_members_key(-100) == f"{prefix}player_role:owners:-100"
     assert player_deputy_members_key(-100) == f"{prefix}player_role:deputies:-100"
     assert music_admin_members_key(-100) == f"{prefix}player_role:music_admins:-100"

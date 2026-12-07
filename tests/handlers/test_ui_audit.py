@@ -155,6 +155,26 @@ class TestCallbackCoverage:
         if "CALLBACK_TO_ACTION" in playback_dispatcher:
             missing -= {key for key in missing if key.startswith("PB_") and CB[key] in playback_dispatcher}
 
+        # Multi-line decorators and dynamically constructed route patterns are
+        # not reliably represented by source regexes. Verify the remaining
+        # constant callbacks against actual non-fallback registrations.
+        from pyrogram.handlers import CallbackQueryHandler
+        from app.handlers import _MODULES
+        from app.handlers.callback_route_diag import _regex_patterns, _pattern_matches, _is_rejection_handler
+        from tests.handlers.test_project_callback_routing_dispatch import _RecorderBot
+
+        recorder = _RecorderBot()
+        for module in _MODULES:
+            module.register(recorder, None)
+        patterns = [
+            pattern
+            for handlers in recorder.groups.values()
+            for handler in handlers
+            if isinstance(handler, CallbackQueryHandler) and not _is_rejection_handler(handler)
+            for pattern in _regex_patterns(handler.filters)
+        ]
+        missing = {key for key in missing
+                   if not any(_pattern_matches(pattern, CB[key]) for pattern in patterns)}
         if missing:
             pytest.fail(f"CB constants in keyboards but no handler: {sorted(missing)}")
 
@@ -503,4 +523,4 @@ class TestNewI18nKeys:
             assert CB["OWN_SALES_REPORT"] not in all_cb
         sub = KeyboardFactory.owner_sub_reports("fa")
         sub_cb = [btn.callback_data for row in sub.inline_keyboard for btn in row if btn.callback_data]
-        assert CB["OWN_SALES_REPORT"] in sub_cb
+        assert CB["OWN_NO_CREDIT_REPORTS"] in sub_cb

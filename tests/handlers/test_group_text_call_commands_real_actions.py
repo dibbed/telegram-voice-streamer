@@ -5,8 +5,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import pytest_asyncio
 from sqlalchemy import select
 
+from app.config.settings import settings
 from app.database.engine import async_session
 from app.database.models import BotSetting, CallReport, PlaybackState, User
 from app.repositories import group_text_call_command_repo as repo
@@ -161,7 +163,7 @@ async def test_schedule_end_persists_and_adds_scheduler_job():
     func, trigger, kwargs = scheduler.jobs[0]
     assert func is cmd_svc._run_scheduled_call_end
     assert trigger == "date"
-    assert kwargs["id"] == f"group_text_call_end_{chat_id}"
+    assert kwargs["id"] == f"{settings.INSTANCE_ID}:group_text_call_end_{chat_id}"
 
 
 @pytest.mark.asyncio
@@ -209,7 +211,7 @@ async def test_restore_pending_scheduled_end_jobs_adds_runtime_jobs():
     )
 
     assert restored >= 1
-    assert any(job[2]["id"] == f"group_text_call_end_{chat_id}" for job in scheduler.jobs)
+    assert any(job[2]["id"] == f"{settings.INSTANCE_ID}:group_text_call_end_{chat_id}" for job in scheduler.jobs)
 
 
 @pytest.mark.asyncio
@@ -394,8 +396,24 @@ async def test_future_call_settings_reader_uses_persisted_bot_settings():
     assert settings.title == "Stored Title"
 
 
+@pytest_asyncio.fixture
+async def isolated_auto_stats_settings():
+    # The scheduler scans all enabled chats, including rows committed by earlier
+    # handler tests. Isolate that global setting in the disposable test DB only.
+    before = await repo.list_auto_stats_enabled_chat_ids()
+    try:
+        for chat_id in before:
+            await repo.set_auto_stats_enabled(chat_id, False)
+        yield
+    finally:
+        for chat_id in await repo.list_auto_stats_enabled_chat_ids():
+            await repo.set_auto_stats_enabled(chat_id, False)
+        for chat_id in before:
+            await repo.set_auto_stats_enabled(chat_id, True)
+
+
 @pytest.mark.asyncio
-async def test_auto_call_stats_report_reads_enabled_key_and_sends_seeded_stats():
+async def test_auto_call_stats_report_reads_enabled_key_and_sends_seeded_stats(isolated_auto_stats_settings):
     enabled_chat = -10099012
     disabled_chat = -10099013
     now = datetime.now(timezone.utc)

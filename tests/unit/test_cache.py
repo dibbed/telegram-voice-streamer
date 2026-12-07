@@ -48,3 +48,114 @@ class TestCache:
         assert released is False
         redis_client.get.assert_not_awaited()
         redis_client.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_advisory_lock_tokens_cannot_release_new_owner_or_wrong_key(monkeypatch):
+    from app.utils import cache
+    import sys
+
+    def connection():
+        return SimpleNamespace(
+            execute=AsyncMock(return_value=SimpleNamespace(scalar=lambda: True)),
+            commit=AsyncMock(),
+            close=AsyncMock(),
+            invalidate=AsyncMock(),
+        )
+
+    first, second = connection(), connection()
+    engine = SimpleNamespace(
+        dialect=SimpleNamespace(name="postgresql"),
+        connect=AsyncMock(side_effect=[first, second]),
+    )
+    monkeypatch.setattr(sys.modules["app.database.engine"], "engine", engine)
+    monkeypatch.setattr(cache, "_pg_advisory_connections", {})
+
+    old_token = await cache._pg_advisory_acquire("same-key")
+    assert old_token is not None
+    assert await cache.release_lock("same-key", old_token)
+    new_token = await cache._pg_advisory_acquire("same-key")
+    assert new_token is not None and new_token != old_token
+    assert not await cache.release_lock("same-key", old_token)
+    assert not await cache.release_lock("other-key", new_token)
+    second.close.assert_not_awaited()
+    assert await cache.release_lock("same-key", new_token)
+    second.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_advisory_lock_invalidates_connection_if_unlock_fails(monkeypatch):
+    from app.utils import cache
+    import sys
+
+    conn = SimpleNamespace(
+        execute=AsyncMock(side_effect=[SimpleNamespace(scalar=lambda: True), OSError("db lost")]),
+        commit=AsyncMock(),
+        close=AsyncMock(),
+        invalidate=AsyncMock(),
+    )
+    engine = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"),
+                             connect=AsyncMock(return_value=conn))
+    monkeypatch.setattr(sys.modules["app.database.engine"], "engine", engine)
+    monkeypatch.setattr(cache, "_pg_advisory_connections", {})
+    token = await cache._pg_advisory_acquire("unlock-error")
+    assert token is not None
+    assert not await cache.release_lock("unlock-error", token)
+    conn.invalidate.assert_awaited_once()
+    conn.close.assert_awaited_once()
+    assert not await cache.release_lock("unlock-error", token)
+
+
+@pytest.mark.asyncio
+async def test_advisory_lock_namespaces_are_distinct(monkeypatch):
+    from app.utils import cache
+    from app.config.settings import settings
+    import sys
+
+    conn = SimpleNamespace(
+        execute=AsyncMock(return_value=SimpleNamespace(scalar=lambda: True)),
+        commit=AsyncMock(),
+        close=AsyncMock(),
+        invalidate=AsyncMock(),
+    )
+    engine = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"),
+                             connect=AsyncMock(return_value=conn))
+    monkeypatch.setattr(sys.modules["app.database.engine"], "engine", engine)
+    monkeypatch.setattr(cache, "_pg_advisory_connections", {})
+    ids = []
+    for namespace in ("musicbot:instance-a:", "musicbot:instance-b:"):
+        monkeypatch.setattr(settings, "REDIS_NAMESPACE", namespace)
+        token = await cache._pg_advisory_acquire("raw-key")
+        assert token is not None
+        ids.append(conn.execute.await_args.args[1]["id"])
+        assert await cache.release_lock("raw-key", token)
+    assert ids[0] != ids[1]
+
+@pytest.mark.asyncio
+async def test_redis_outage_does_not_switch_lock_authority(monkeypatch):
+    from app.config.settings import settings
+    from app.utils import cache
+
+    monkeypatch.setattr(settings, "DISTRIBUTED_LOCK_BACKEND", "redis", raising=False)
+    redis_client = SimpleNamespace(set=AsyncMock(side_effect=OSError("redis down")))
+    with (
+        patch.object(cache, "get_redis", AsyncMock(return_value=redis_client)),
+        patch.object(cache, "_pg_advisory_acquire", AsyncMock(return_value="pgadv:unsafe")) as pg,
+    ):
+        assert await cache.acquire_lock("credit:unsafe") is None
+    pg.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_explicit_postgres_backend_never_uses_redis(monkeypatch):
+    from app.config.settings import settings
+    from app.utils import cache
+
+    monkeypatch.setattr(settings, "DISTRIBUTED_LOCK_BACKEND", "postgresql", raising=False)
+    with (
+        patch.object(cache, "get_redis", AsyncMock()) as redis_client,
+        patch.object(cache, "_pg_advisory_acquire", AsyncMock(return_value="pgadv:unique")) as pg,
+    ):
+        assert await cache.acquire_lock("credit:safe") == "pgadv:unique"
+    pg.assert_awaited_once_with("credit:safe")
+    redis_client.assert_not_awaited()

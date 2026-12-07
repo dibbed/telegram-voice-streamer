@@ -143,7 +143,8 @@ def _kb_urls(kb) -> set[str]:
 
 
 @pytest.mark.asyncio
-async def test_start_single_message_developer_pm():
+@pytest.mark.parametrize("customized", [False, True])
+async def test_start_single_message_developer_pm(customized):
     bot = _RecorderBot()
     start.register(bot, None)
     handler = _handler_by_name(bot.message_handlers, "start_handler")
@@ -155,6 +156,8 @@ async def test_start_single_message_developer_pm():
     msg = _pm_message(settings.DEVELOPER_ID, first_name="Dev")
 
     with (
+        patch("app.services.start_customization_service._has_any_customization", AsyncMock(return_value=customized)),
+        patch("app.services.start_customization_service.is_test_category_exposed", AsyncMock(return_value=False)),
         patch("app.handlers.start.check_force_join", AsyncMock(return_value=True)),
         patch("app.handlers.start.track_event", AsyncMock()),
         patch("app.handlers.start.user_repo.upsert_user", AsyncMock()),
@@ -166,7 +169,10 @@ async def test_start_single_message_developer_pm():
     assert msg.reply.await_count == 1
     kb = msg.reply.call_args.kwargs["reply_markup"]
     cbs = _kb_callbacks(kb)
-    assert cbs == {CB["WZ_HOME"]}
+    expected = {CB["WZ_HOME"]}
+    if customized:
+        expected.update(f"start:cat:{name}" for name in ("use", "history", "ability", "note"))
+    assert cbs == expected
     assert CB["DEV_CAT_CREDIT"] not in cbs
     assert CB["DEV_CAT_BROADCAST"] not in cbs
     assert cbs.isdisjoint(_LEGACY_DEV_ROOT_CBS)
@@ -174,7 +180,8 @@ async def test_start_single_message_developer_pm():
 
 
 @pytest.mark.asyncio
-async def test_start_single_message_owner_pm():
+@pytest.mark.parametrize("customized", [False, True])
+async def test_start_single_message_owner_pm(customized):
     bot = _RecorderBot()
     start.register(bot, None)
     handler = _handler_by_name(bot.message_handlers, "start_handler")
@@ -186,6 +193,8 @@ async def test_start_single_message_owner_pm():
     msg = _pm_message(900001, first_name="Owner")
 
     with (
+        patch("app.services.start_customization_service._has_any_customization", AsyncMock(return_value=customized)),
+        patch("app.services.start_customization_service.is_test_category_exposed", AsyncMock(return_value=False)),
         patch("app.handlers.start.check_force_join", AsyncMock(return_value=True)),
         patch("app.handlers.start.track_event", AsyncMock()),
         patch("app.handlers.start.user_repo.upsert_user", AsyncMock()),
@@ -199,13 +208,17 @@ async def test_start_single_message_owner_pm():
     assert msg.reply.await_count == 1
     kb = msg.reply.call_args.kwargs["reply_markup"]
     callbacks = _kb_callbacks(kb)
-    assert callbacks == {CB["WZ_HOME"]}
+    expected = {CB["WZ_HOME"]}
+    if customized:
+        expected.update(f"start:cat:{name}" for name in ("use", "history", "ability", "note"))
+    assert callbacks == expected
     assert CB["OWN_STATS"] not in callbacks
     msg.stop_propagation.assert_called_once()
 
 
 @pytest.mark.asyncio
-async def test_start_single_message_sudo_pm():
+@pytest.mark.parametrize("customized", [False, True])
+async def test_start_single_message_sudo_pm(customized):
     bot = _RecorderBot()
     start.register(bot, None)
     handler = _handler_by_name(bot.message_handlers, "start_handler")
@@ -217,6 +230,8 @@ async def test_start_single_message_sudo_pm():
     msg = _pm_message(900002, first_name="Sudo")
 
     with (
+        patch("app.services.start_customization_service._has_any_customization", AsyncMock(return_value=customized)),
+        patch("app.services.start_customization_service.is_test_category_exposed", AsyncMock(return_value=False)),
         patch("app.handlers.start.check_force_join", AsyncMock(return_value=True)),
         patch("app.handlers.start.track_event", AsyncMock()),
         patch("app.handlers.start.user_repo.upsert_user", AsyncMock()),
@@ -229,7 +244,10 @@ async def test_start_single_message_sudo_pm():
     assert msg.reply.await_count == 1
     kb = msg.reply.call_args.kwargs["reply_markup"]
     callbacks = _kb_callbacks(kb)
-    assert callbacks == {CB["WZ_HOME"]}
+    expected = {CB["WZ_HOME"]}
+    if customized:
+        expected.update(f"start:cat:{name}" for name in ("use", "history", "ability", "note"))
+    assert callbacks == expected
     assert CB["SUDO_STATUS"] not in callbacks
     msg.stop_propagation.assert_called_once()
 

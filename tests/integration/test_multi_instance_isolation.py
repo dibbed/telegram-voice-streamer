@@ -419,10 +419,12 @@ def test_cleanup_only_touches_the_selected_instance(tmp_path: Path, monkeypatch)
     assert file_b.exists()
 
 
-def test_scheduler_jobs_include_instance_identity() -> None:
+def test_scheduler_jobs_include_instance_identity(monkeypatch) -> None:
     from app.scheduler import scheduler_job_id
 
-    assert scheduler_job_id("nightly_db_backup") == "test:nightly_db_backup"
+    for instance_id in ("musicbot-a", "musicbot-b"):
+        monkeypatch.setattr(settings, "INSTANCE_ID", instance_id)
+        assert scheduler_job_id("nightly_db_backup") == f"{instance_id}:nightly_db_backup"
 
 
 def test_installer_render_is_idempotent_and_instance_specific(tmp_path: Path) -> None:

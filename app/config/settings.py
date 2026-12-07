@@ -254,6 +254,11 @@ class Settings:
     REDIS_URL: str = field(
         default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0")
     )
+    # All workers of one instance must use one lock authority. Never switch
+    # automatically on a transient Redis error.
+    DISTRIBUTED_LOCK_BACKEND: str = field(
+        default_factory=lambda: (_env("DISTRIBUTED_LOCK_BACKEND", "redis") or "").strip().lower()
+    )
     REDIS_SETTINGS_TTL: int = field(
         default_factory=lambda: _env_int("REDIS_SETTINGS_TTL", 300)
     )
@@ -487,6 +492,8 @@ class Settings:
         return f"scheduler:{self.INSTANCE_ID}"
 
     def __post_init__(self) -> None:
+        if self.DISTRIBUTED_LOCK_BACKEND not in {"redis", "postgresql"}:
+            raise ValueError("DISTRIBUTED_LOCK_BACKEND must be redis or postgresql")
         if self.DATABASE_ISOLATION_MODE != "database":
             raise ValueError(
                 "Only DATABASE_ISOLATION_MODE=database is supported. "

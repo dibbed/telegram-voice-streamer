@@ -123,8 +123,9 @@ def test_charge_video_before_music_regex_order():
 
 @pytest.mark.asyncio
 async def test_charge_persian_digits_parsed():
+    from app.config.settings import settings
     message = MagicMock()
-    message.from_user = SimpleNamespace(id=999)
+    message.from_user = SimpleNamespace(id=settings.DEVELOPER_ID)
     message.chat = SimpleNamespace(id=-100, type=SimpleNamespace(value="supergroup"))
     message.text = "آپدیت شارژ ۳۰"
     message.reply_text = AsyncMock()
@@ -142,6 +143,23 @@ async def test_charge_persian_digits_parsed():
     assert charge.await_args.args[:3] == (-100, "group", 30)
     message.reply_text.assert_awaited()
     assert "30" in str(message.reply_text.await_args)
+
+
+@pytest.mark.asyncio
+async def test_charge_rejects_non_developer_even_if_owner():
+    from app.config.settings import settings
+    message = MagicMock()
+    message.from_user = SimpleNamespace(id=settings.DEVELOPER_ID + 987)
+    message.chat = SimpleNamespace(id=-100, type=SimpleNamespace(value="supergroup"))
+    message.text = "آپدیت شارژ ۳۰"
+    message.reply_text = AsyncMock()
+    with (
+        patch("app.handlers.credit_commands.user_repo.is_owner", AsyncMock(return_value=True)),
+        patch("app.handlers.credit_commands.CreditService.charge_managed_chat", AsyncMock()) as charge,
+    ):
+        await credit_commands._handle_charge(MagicMock(), message, is_video=False)
+    charge.assert_not_awaited()
+    message.reply_text.assert_awaited_once()
 
 
 @pytest.mark.asyncio

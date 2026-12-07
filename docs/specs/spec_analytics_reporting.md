@@ -5,7 +5,7 @@
 > - [../REDIS_AND_CACHE.md](../REDIS_AND_CACHE.md)
 > 
 > **Implementation status (2026-07-19): PARTIAL.** Current analytics, call reports, hourly aggregation, call-stats panel, and operator reports exist, but this full event catalog remains product intent. Verify shipped behavior in [../features/admin_panels.md](../features/admin_panels.md), [../features/commands.md](../features/commands.md), current models/services, and tests.
-> **Codebase**: tg-vc-player-saas (Python 3.12, kurigram, SQLAlchemy 2.0 async, Redis 7, APScheduler)  
+> **Codebase**: telegram-voice-streamer (Python 3.12, kurigram, SQLAlchemy 2.0 async, Redis 7, APScheduler)
 > **Depends on**: Existing `cache.py` lock/pipeline patterns, `scheduler.py` job registration, current repositories, existing `User`/`Group`/`Channel` models, and split i18n via `t()`.
 
 ---

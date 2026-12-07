@@ -251,6 +251,11 @@ def test_keyboard_callbacks_have_handler_coverage():
     if "handle_help_callback" in help_center and "_register_help_callback_routes" in help_center:
         centralized_dispatch_keys |= {key for key in keyboard_keys if key.startswith("HELP_")}
 
+    from app.handlers.manager_text_commands import _VIP_DURATION_RE
+    assert _VIP_DURATION_RE.fullmatch(f"{CB['VIP_DURATION_PREFIX']}ok:123:1:0")
+    assert not _VIP_DURATION_RE.fullmatch(f"{CB['VIP_DURATION_PREFIX']}bad:123:1:0")
+    centralized_dispatch_keys.add("VIP_DURATION_PREFIX")
+
     # Dynamic helper callbacks are consumed via literal regex routes.
     assert missing <= dynamic_helper_keys | centralized_dispatch_keys
 

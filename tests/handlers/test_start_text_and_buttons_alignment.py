@@ -153,7 +153,9 @@ async def test_developer_can_edit_start_text():
         "سلام {mention}",
         updated_by=settings.DEVELOPER_ID,
     )
-    assert t("fa", "texts_links.saved_text") in client.send_message.await_args.args[1]
+    client.send_message.assert_not_awaited()
+    query.message.edit_text.assert_awaited_once()
+    assert t("fa", "texts_links.saved_text") in query.message.edit_text.await_args.args[0]
 
 
 @pytest.mark.asyncio
@@ -184,7 +186,9 @@ async def test_owner_can_edit_start_text_override():
         "owner value",
         updated_by=_OWNER_ID,
     )
-    assert t("fa", "texts_links.owner_saved_text") in client.send_message.await_args.args[1]
+    client.send_message.assert_not_awaited()
+    query.message.edit_text.assert_awaited_once()
+    assert t("fa", "texts_links.owner_saved_text") in query.message.edit_text.await_args.args[0]
 
 
 @pytest.mark.asyncio

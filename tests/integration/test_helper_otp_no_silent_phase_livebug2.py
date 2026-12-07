@@ -144,7 +144,7 @@ async def test_otp_start_calls_stop_listening_before_set_state():
         await otp_start.__wrapped__(client, query)
 
     assert client.stop_listening.await_count >= 1
-    assert client.stop_listening.await_args_list[0].kwargs == {"chat_id": 100}
+    assert client.stop_listening.await_args_list[0].kwargs == {"chat_id": 100, "user_id": settings.DEVELOPER_ID}
     assert events.index("stop") < events.index("set")
 
 

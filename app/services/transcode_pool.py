@@ -162,6 +162,10 @@ async def pre_transcode(source: str, media_type: str = "audio") -> str:
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
             )
+        except OSError as exc:
+            logger.warning("Could not start FFmpeg (%s); using original media", type(exc).__name__)
+            return source
+        try:
             returncode = await asyncio.wait_for(proc.wait(), timeout=120)
             if returncode != 0:
                 logger.warning("Transcode failed (rc=%d) for %s, using original", returncode, src.name)

@@ -2579,7 +2579,7 @@ EOF
 
 ```bash
 # Clone / copy project
-git clone https://github.com/dibbed/tg-vc-player-saas.git /root/music_bot
+git clone https://github.com/dibbed/telegram-voice-streamer.git /root/music_bot
 cd /root/music_bot
 
 # Virtual environment

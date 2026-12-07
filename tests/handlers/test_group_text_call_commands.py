@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from app.utils.i18n import t
 from app.utils.group_text_commands import GroupTextCommandType, parse_group_text_command
 
 
@@ -223,11 +224,11 @@ async def test_invalid_duration_rejected_visibly():
 @pytest.mark.parametrize(
     "raw,expected_text",
     [
-        ("پایان کال الان", "عدد"),
-        ("End Call now", "عدد"),
-        ("EndCall now", "عدد"),
-        ("DiscardCall x", "عدد"),
-        ("بستن کال الان", "عدد"),
+        ("پایان کال الان", "group_text_call.invalid_duration"),
+        ("End Call now", "group_text_call.invalid_duration"),
+        ("EndCall now", "group_text_call.invalid_duration"),
+        ("DiscardCall x", "group_text_call.invalid_duration"),
+        ("بستن کال الان", "group_text_call.invalid_duration"),
     ],
 )
 async def test_end_call_invalid_suffix_is_visible_and_does_not_mutate(
@@ -247,7 +248,7 @@ async def test_end_call_invalid_suffix_is_visible_and_does_not_mutate(
     end_now.assert_not_awaited()
     svc.assert_not_awaited()
     message.reply.assert_awaited_once()
-    assert expected_text in message.reply.await_args.args[0]
+    assert message.reply.await_args.args[0] == t("fa", expected_text)
 
 
 @pytest.mark.asyncio
@@ -270,7 +271,7 @@ async def test_sudo_can_run_admin_command():
     ):
         await handler(AsyncMock(), message)
     message.reply.assert_awaited_once()
-    assert "سکوت کال" in message.reply.await_args.args[0]
+    assert message.reply.await_args.args[0] == t("fa", "group_text_call.call_mute_state_saved", state=t("fa", "common.labels.on"))
 
 
 @pytest.mark.asyncio
@@ -287,7 +288,7 @@ async def test_group_admin_can_run_admin_command():
     ):
         await handler(AsyncMock(), message)
     message.reply.assert_awaited_once()
-    assert "کامنت کال" in message.reply.await_args.args[0]
+    assert message.reply.await_args.args[0] == t("fa", "group_text_call.call_comment_state_saved", state=t("fa", "common.labels.on"))
 
 
 @pytest.mark.asyncio
@@ -333,7 +334,7 @@ async def test_unmute_command_calls_service_with_reply_target():
     ):
         await handler(AsyncMock(), message)
     svc.assert_awaited_once_with(None, message.chat.id, 777)
-    assert "حذف" in message.reply.await_args.args[0]
+    assert message.reply.await_args.args[0] == t("fa", "group_text_call.unmute_success", user="777")
 
 
 @pytest.mark.asyncio

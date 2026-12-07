@@ -1,6 +1,6 @@
 # Production Deployment Guide: Systemd & Docker
 
-> **Status:** Canonical Production Deployment Runbook  
+> **Status:** Legacy reference; Docker examples are not validated for production. Use [the native multi-instance runbook](../MULTI_INSTANCE_DEPLOYMENT.md) as the current source of truth.
 > **Supported OS:** Ubuntu 22.04 LTS / 24.04 LTS / Debian 12  
 > **Database:** PostgreSQL 16 | **Cache:** Redis 7 | **Alembic Head:** `0039_hot_seat`
 

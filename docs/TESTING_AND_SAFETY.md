@@ -10,7 +10,7 @@ This document outlines the safety guardrails established in the Telegram Voice C
 The `tests/conftest.py` orchestrates strict isolation to prevent integration tests from bleeding into live state.
 
 ### `TEST_MODE=1`
-When running `pytest`, `TEST_MODE` is activated.
+When running the default isolated suite, `TEST_MODE=1` is used. A PostgreSQL URL always requires explicit opt-in and a disposable database, even with TEST_MODE=1.
 1.  **Database Isolation**: `DATABASE_URL` defaults to a local SQLite instance (`sqlite+aiosqlite:///./.pytest-test-mode.db`).
     *   The `NullPool` class is forcibly used to prevent async event-loop binding issues.
     *   `Base.metadata.create_all()` is executed instead of checking Alembic migration heads.
