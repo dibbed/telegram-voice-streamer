@@ -10,6 +10,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from typing import Any
+from weakref import WeakValueDictionary
 
 from sqlalchemy import select
 
@@ -41,7 +42,9 @@ class _HelperRuntime:
 
 _POOL: dict[int, _HelperRuntime] = {}
 _POOL_LOCK = asyncio.Lock()
-_HELPER_START_LOCKS: dict[int, asyncio.Lock] = {}
+_HELPER_START_LOCKS: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
+_POOL_CLOSING = False
+_POOL_SHUTDOWN_LOCK = asyncio.Lock()
 
 
 def pytgcalls_available() -> bool:
@@ -154,15 +157,12 @@ class HelperPyTgCallsPool:
     @staticmethod
     async def get_for_helper(helper_id: int) -> Any | None:
         """Return a started PyTgCalls instance for *helper_id*."""
-        if not _PYTGCALLS_AVAILABLE:
+        if not _PYTGCALLS_AVAILABLE or _POOL_CLOSING:
             return None
-
-        runtime = _POOL.get(helper_id)
-        if runtime is not None:
-            return runtime.call_py
-
         start_lock = _HELPER_START_LOCKS.setdefault(helper_id, asyncio.Lock())
         async with start_lock:
+            if _POOL_CLOSING:
+                return None
             runtime = _POOL.get(helper_id)
             if runtime is not None:
                 return runtime.call_py
@@ -170,21 +170,26 @@ class HelperPyTgCallsPool:
 
     @staticmethod
     async def stop_helper(helper_id: int) -> None:
-        """Stop and remove a helper runtime from the pool."""
-        async with _POOL_LOCK:
-            runtime = _POOL.pop(helper_id, None)
-        if runtime is None:
-            return
-        await _stop_runtime(runtime)
+        """Wait for an in-flight start, then remove and stop that runtime."""
+        lock = _HELPER_START_LOCKS.setdefault(helper_id, asyncio.Lock())
+        async with lock:
+            async with _POOL_LOCK:
+                runtime = _POOL.pop(helper_id, None)
+            if runtime is not None:
+                await _stop_runtime(runtime)
 
     @staticmethod
     async def stop_all() -> None:
-        """Stop every pooled helper PyTgCalls instance."""
-        async with _POOL_LOCK:
-            runtimes = list(_POOL.values())
-            _POOL.clear()
-        for runtime in runtimes:
-            await _stop_runtime(runtime)
+        """Drain pooled and starting helpers without allowing new starts."""
+        global _POOL_CLOSING
+        async with _POOL_SHUTDOWN_LOCK:
+            _POOL_CLOSING = True
+            try:
+                helper_ids = set(_POOL) | set(_HELPER_START_LOCKS)
+                for helper_id in helper_ids:
+                    await HelperPyTgCallsPool.stop_helper(helper_id)
+            finally:
+                _POOL_CLOSING = False
 
     @staticmethod
     def active_helper_ids() -> list[int]:
@@ -215,31 +220,33 @@ async def _start_helper_runtime(helper_id: int) -> Any | None:
         session_str,
         helper,
     )
-    call_py = PyTgCalls(client)
-
+    call_py = None
     try:
+        call_py = PyTgCalls(client)
         await client.start()
         await call_py.start()
+        register_stream_end_handler(call_py)
+        runtime = _HelperRuntime(
+            helper_id=helper_id,
+            client=client,
+            call_py=call_py,
+            stream_end_registered=True,
+        )
+        async with _POOL_LOCK:
+            _POOL[helper_id] = runtime
+    except asyncio.CancelledError:
+        await _safe_stop_call_py(call_py)
+        await _safe_stop_client(client)
+        raise
     except Exception as exc:
-        logger.exception(
+        logger.warning(
             "helper PyTgCalls start failed helper_id=%s exc=%s",
             helper_id,
             safe_exc_name(exc),
         )
-        await _safe_stop_client(client)
         await _safe_stop_call_py(call_py)
+        await _safe_stop_client(client)
         return None
-
-    register_stream_end_handler(call_py)
-
-    runtime = _HelperRuntime(
-        helper_id=helper_id,
-        client=client,
-        call_py=call_py,
-        stream_end_registered=True,
-    )
-    async with _POOL_LOCK:
-        _POOL[helper_id] = runtime
 
     logger.info("helper PyTgCalls started helper_id=%s", helper_id)
     return call_py
