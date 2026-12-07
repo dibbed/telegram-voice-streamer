@@ -78,7 +78,7 @@ python -m pip install pytest pytest-asyncio aiosqlite fakeredis "python-socks[as
 TEST_MODE=1 python -m pytest -q
 ```
 
-CI and Nightly report actual workflow status and upload JUnit results when available. They do not measure throughput, supported simultaneous calls, or test coverage percentages. To run real-service integration checks, use a **disposable** database and Redis server: [testing and safety](docs/TESTING_AND_SAFETY.md).
+CI and Nightly report actual workflow status and upload JUnit results when available. The [real-service workflow](.github/workflows/service-validation.yml) exercises disposable PostgreSQL migrations, advisory and Redis lock contention, and synthetic FFmpeg audio; it does not connect to Telegram. They do not measure throughput, supported simultaneous calls, or test coverage percentages. To run real-service integration checks, use a **disposable** database and Redis server: [testing and safety](docs/TESTING_AND_SAFETY.md).
 
 ## Documentation
 

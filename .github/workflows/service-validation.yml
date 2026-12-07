@@ -1,0 +1,101 @@
+name: Real Service Validation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-services-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  services:
+    name: PostgreSQL 16 / Redis 7
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-disposable-only
+          POSTGRES_DB: streamer_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d streamer_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      BOT_TOKEN: '123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11'
+      API_ID: '12345'
+      API_HASH: '0123456789abcdef0123456789abcdef'
+      DEVELOPER_ID: '123456789'
+      INSTANCE_ID: service-ci
+      REDIS_URL: redis://127.0.0.1:6379/15
+      DATABASE_URL: postgresql+asyncpg://ci:ci-disposable-only@127.0.0.1:5432/streamer_test
+      MUSICBOT_DOTENV_OVERRIDE: 'false'
+      DISTRIBUTED_LOCK_BACKEND: redis
+      PYTHONPATH: '.'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install system and Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg libopus0 libopus-dev
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install -r requirements.txt
+          python -m pip install --no-deps pyromod
+          python -m pip install "py-tgcalls[pyrogram]"
+          python -m pip install --no-deps --force-reinstall https://github.com/KurimuzonAkuma/pyrogram/archive/dev.zip
+          python -m pip install pytest pytest-asyncio aiosqlite fakeredis "python-socks[asyncio]" pysocks
+      - name: Fresh PostgreSQL migration and schema drift check
+        env:
+          TEST_MODE: '0'
+        run: |
+          mkdir -p reports
+          set -o pipefail
+          python scripts/run_disposable_alembic_check.py 2>&1 | tee reports/migrations.log
+      - name: PostgreSQL advisory lock contention
+        env:
+          TEST_MODE: '1'
+          ALLOW_EXTERNAL_TEST_DB: '1'
+        run: python -m pytest tests/unit/test_batch2.py::TestG30AdvisoryLockBackend -q --junitxml=reports/postgres-locks.xml
+      - name: Redis real lock contention and expired owner protection
+        env:
+          TEST_MODE: '0'
+          ALLOW_EXTERNAL_REDIS: '1'
+          DATABASE_URL: sqlite+aiosqlite:///./.pytest-real-redis.db
+        run: python -m pytest tests/unit/test_cache.py::TestCache -q --junitxml=reports/redis-locks.xml
+      - name: FFmpeg synthetic audio smoke test
+        run: |
+          ffmpeg -hide_banner -loglevel error -f lavfi -i sine=frequency=440:duration=1 -c:a libopus -ar 48000 -ac 2 -y reports/test-tone.ogg
+          ffprobe -v error -show_entries stream=codec_name,sample_rate,channels -of json reports/test-tone.ogg > reports/ffmpeg.json
+          python -c "import json; s=json.load(open('reports/ffmpeg.json'))['streams'][0]; assert (s['codec_name'],s['sample_rate'],s['channels']) == ('opus','48000',2)"
+      - name: Upload real-service evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-service-reports
+          path: reports/
+          if-no-files-found: warn
