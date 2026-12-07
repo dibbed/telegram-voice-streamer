@@ -340,11 +340,13 @@ end
 """
 
 
-_pg_advisory_connections: dict[str, Any] = {}
+_pg_advisory_connections: dict[str, tuple[str, Any]] = {}
 
 
 async def acquire_lock(key: str, ttl_ms: int = 5000) -> str | None:
-    """Acquire a distributed lock. Redis first; Postgres advisory fallback."""
+    """Acquire from the configured authority; never switch on outage."""
+    if settings.DISTRIBUTED_LOCK_BACKEND == "postgresql":
+        return await _pg_advisory_acquire(key)
     try:
         r = await get_redis()
         token = str(uuid.uuid4())
@@ -353,14 +355,14 @@ async def acquire_lock(key: str, ttl_ms: int = 5000) -> str | None:
             return token
         return None
     except (redis.ConnectionError, redis.RedisError, OSError):
-        logger.warning("Redis unavailable for lock %s – falling back to pg_advisory_lock", key)
-        return await _pg_advisory_acquire(key)
+        logger.warning("Redis unavailable for lock %s; refusing unsafe backend switch", key)
+        return None
 
 
 async def release_lock(key: str, token: str) -> bool:
     """Release a distributed lock."""
     if token.startswith(PG_ADVISORY_TOKEN_PREFIX):
-        return await _pg_advisory_release(key)
+        return await _pg_advisory_release(key, token)
     try:
         r = await get_redis()
         redis_key = lock_key(key)
@@ -404,45 +406,73 @@ def _lock_key_to_bigint(key: str) -> int:
     return int.from_bytes(digest[:8], "big") & 0x7FFF_FFFF_FFFF_FFFF
 
 
+async def _discard_advisory_connection(conn: Any) -> None:
+    """Never return a possibly locked PostgreSQL session to the pool."""
+    try:
+        await conn.invalidate()
+    finally:
+        await conn.close()
+
+
 async def _pg_advisory_acquire(key: str) -> str | None:
     from app.database.engine import engine
 
     if engine.dialect.name != "postgresql":
         logger.warning(
-            "Redis unavailable for lock %s and advisory fallback requires PostgreSQL",
+            "Advisory lock %s requires PostgreSQL",
             key,
         )
         return None
 
-    lock_id = _lock_key_to_bigint(key)
-    conn = await engine.connect()
+    # Use the same instance-scoped logical identity as the Redis lock.
+    scoped_key = lock_key(key)
+    lock_id = _lock_key_to_bigint(scoped_key)
+    try:
+        conn = await engine.connect()
+    except Exception:
+        logger.warning("Could not connect for advisory lock %s", scoped_key, exc_info=True)
+        return None
+
     try:
         result = await conn.execute(text("SELECT pg_try_advisory_lock(:id)"), {"id": lock_id})
         acquired = result.scalar()
         await conn.commit()
-    except Exception:
-        await conn.close()
+    except BaseException as exc:
+        # The server may have acquired the session-level lock before the
+        # operation failed or was cancelled. Invalidate before closing.
+        await _discard_advisory_connection(conn)
+        if not isinstance(exc, Exception):
+            raise
+        logger.warning("Could not acquire advisory lock %s", scoped_key, exc_info=True)
         return None
 
     if acquired:
-        token = f"{PG_ADVISORY_TOKEN_PREFIX}{lock_id}"
-        _pg_advisory_connections[token] = conn
+        token = f"{PG_ADVISORY_TOKEN_PREFIX}{lock_id}:{uuid.uuid4()}"
+        _pg_advisory_connections[token] = (scoped_key, conn)
         return token
 
     await conn.close()
     return None
 
 
-async def _pg_advisory_release(key: str) -> bool:
-    lock_id = _lock_key_to_bigint(key)
-    token = f"{PG_ADVISORY_TOKEN_PREFIX}{lock_id}"
-    conn = _pg_advisory_connections.pop(token, None)
-    if conn is None:
+async def _pg_advisory_release(key: str, token: str) -> bool:
+    scoped_key = lock_key(key)
+    entry = _pg_advisory_connections.get(token)
+    if entry is None or entry[0] != scoped_key:
         return False
+
+    _, conn = _pg_advisory_connections.pop(token)
+    lock_id = _lock_key_to_bigint(scoped_key)
     try:
         result = await conn.execute(text("SELECT pg_advisory_unlock(:id)"), {"id": lock_id})
         released = result.scalar()
         await conn.commit()
-        return bool(released)
-    finally:
-        await conn.close()
+    except BaseException as exc:
+        await _discard_advisory_connection(conn)
+        if not isinstance(exc, Exception):
+            raise
+        logger.warning("Could not release advisory lock %s", scoped_key, exc_info=True)
+        return False
+
+    await conn.close()
+    return bool(released)

@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pyrogram import filters
 from pyrogram.enums import ChatType
+from pyrogram.types import Chat, Message, User
 
 os.environ.setdefault("TEST_MODE", "1")
 os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///./.pytest-test-mode.db")
@@ -90,7 +91,9 @@ def _filter_client(username: str = "iQTESTPLAYEBOT"):
 
 async def _filter_matches(filt, text: str, *, username: str = "iQTESTPLAYEBOT") -> bool:
     client = _filter_client(username)
-    message = _group_command_message(text)
+    # Kurigram group filters inspect actual Update types, not arbitrary mocks.
+    message = Message(id=1, text=text, chat=Chat(id=-8001, type=ChatType.SUPERGROUP),
+                      from_user=User(id=42, first_name="Tester"))
     return await filt(client, message)
 
 
@@ -348,6 +351,8 @@ async def test_persian_play_url_routes_to_playback():
         )
         for cm in patches:
             stack.enter_context(cm)
+        # Override the generic local-file fixture only for this direct-URL case.
+        stack.enter_context(patch("app.handlers.playback.is_http_url", side_effect=lambda v: str(v).startswith("http")))
         await handlers["play_audio"](AsyncMock(), message)
 
     join_mock.assert_awaited_once()
@@ -362,8 +367,13 @@ async def test_persian_play_title_routes_to_search_playback():
     with ExitStack() as stack:
         for cm in patches:
             stack.enter_context(cm)
+        search = stack.enter_context(patch("app.handlers.search.resolve_youtube_first_result", AsyncMock(return_value={"url": "https://example.com/song"})))
+        stack.enter_context(patch("app.handlers.playback.is_http_url", side_effect=lambda v: str(v).startswith("http")))
+        stack.enter_context(patch("app.handlers.playback.validate_safe_url_with_redirects", AsyncMock(return_value="https://example.com/song")))
+        stack.enter_context(patch("app.handlers.playback.MediaService.get_stream_url", AsyncMock(return_value="https://cdn.example.com/song.mp3")))
         await handlers["play_audio"](AsyncMock(), message)
 
+    search.assert_awaited_once_with("نام آهنگ")
     join_mock.assert_awaited_once()
     assert join_mock.await_args.args[2] == "normalized-query"
 
@@ -615,8 +625,13 @@ async def test_join_failure_replies_visibly():
         )
         for cm in patches:
             stack.enter_context(cm)
+        stack.enter_context(patch("app.handlers.search.resolve_youtube_first_result", AsyncMock(return_value={"url": "https://example.com/song"})))
+        stack.enter_context(patch("app.handlers.playback.is_http_url", side_effect=lambda v: str(v).startswith("http")))
+        stack.enter_context(patch("app.handlers.playback.validate_safe_url_with_redirects", AsyncMock(return_value="https://example.com/song")))
+        stack.enter_context(patch("app.handlers.playback.MediaService.get_stream_url", AsyncMock(return_value="https://cdn.example.com/song.mp3")))
         await handlers["play_audio"](AsyncMock(), message)
 
+    join_mock.assert_awaited_once()
     fail_mock.assert_awaited_once()
 
 

@@ -137,7 +137,7 @@ python scripts/check_helper_otp_config.py
 
 Checks (no secrets printed, no Telegram calls):
 - `HELPER_SESSION_KEY_CURRENT` present
-- Local migration head `0033_instance_database_ownership`
+- Local migration head (discovered from Alembic revisions)
 - OTP config fields are set
 
 ---

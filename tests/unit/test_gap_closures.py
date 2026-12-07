@@ -373,6 +373,7 @@ class TestSafeAskFallback:
         client.ask = AsyncMock(side_effect=AttributeError("no ask"))
         client.send_message = AsyncMock()
         client.on_message = MagicMock(return_value=lambda fn: fn)
+        client.add_handler = MagicMock()
         client.remove_handler = MagicMock()
 
         from app.utils.safe_ask import safe_ask

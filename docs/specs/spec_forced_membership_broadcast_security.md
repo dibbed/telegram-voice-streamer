@@ -5,7 +5,7 @@
 > - [../REDIS_AND_CACHE.md](../REDIS_AND_CACHE.md)
 > 
 > **Implementation status (2026-07-19): PARTIAL / SUPERSEDED IN PART.** Force-join and broadcast workflows are implemented, while the old global "Channel Security" concept is superseded by per-chat Call Security. Treat the architecture and path lists below as design history; verify runtime behavior in [../features/force_join.md](../features/force_join.md), [../features/broadcast.md](../features/broadcast.md), and [../features/call_security.md](../features/call_security.md).
-> **Codebase**: tg-vc-player-saas (Python 3.12, kurigram, SQLAlchemy 2.0 async, Redis 7)  
+> **Codebase**: telegram-voice-streamer (Python 3.12, kurigram, SQLAlchemy 2.0 async, Redis 7)
 > **Historical verification scope**: early `models.py`, cache/UI patterns, force-join, broadcast service, and monolith i18n. Current source has 51 ORM models and split i18n fragments.
 
 ---

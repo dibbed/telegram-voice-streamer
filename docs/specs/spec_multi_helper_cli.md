@@ -5,7 +5,7 @@
 > - [../REDIS_AND_CACHE.md](../REDIS_AND_CACHE.md)
 > 
 > **Implementation status (2026-07-19): IMPLEMENTED WITH LATER EXTENSIONS.** The helper pool CLI, encrypted sessions, OTP onboarding, reservations, proxy/device identity, and panel flows exist in current source. This specification remains the product baseline; use [../features/helper_bot.md](../features/helper_bot.md) and `python -m app.tools.helper_pool_cli --help` for current commands and limitations.
-> **Codebase**: tg-vc-player-saas (Python 3.12, kurigram fork, PyTgCalls, PostgreSQL 16, Redis 7)
+> **Codebase**: telegram-voice-streamer (Python 3.12, kurigram fork, PyTgCalls, PostgreSQL 16, Redis 7)
 
 ---
 

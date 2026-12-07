@@ -494,6 +494,7 @@ async def test_add_sudo_invalidates_cache():
         sess.execute = AsyncMock(return_value=mock_result)
         sess.commit = AsyncMock()
         sess.refresh = AsyncMock()
+        sess.add = MagicMock()
         mock_sess.return_value = sess
 
         from app.repositories.user_repo import add_sudo
@@ -590,4 +591,4 @@ async def test_update_setting_invalidates_cache():
 
         from app.repositories.settings_repo import update_setting
         await update_setting(-100, "announce_enabled", True)
-        mock_inv.assert_awaited_once_with(-100)
+        mock_inv.assert_awaited_once_with(-100, "group")

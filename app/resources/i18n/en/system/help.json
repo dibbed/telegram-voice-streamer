@@ -80,7 +80,7 @@
     "call_commands": "<b>#Voice_Chat</b>\n\n<b>📚 Commands:</b>\n✧ <code>StartCall</code>: Turn on VC\n✧ <code>EndCall 25</code>: Close VC in 25 mins\n✧ <code>GetCallLink</code>: VC invite link\n✧ <code>Call message active</code>: allow messages in the voice chat\n✧ <code>Reset stats call daily</code>: call-stats reset window (Deputy+)\n✧ <code>Repeat active</code>: replay the current track when it ends\n✧ <code>Clearauto active</code>: auto-delete the playback-stopped notice\n✧ <code>Equalizer</code>: pick an audio preset",
     "manager_commands": "<b>#Mgmt_and_Install</b>\n\n<b>📚 Commands:</b>\n✧ <code>AddMusic</code>: Install bot\n✧ <code>RemMusic</code>: Uninstall bot\n✧ <code>ChargeMusic 100+</code>: Add credit\n✧ <code>Unlimit</code>: Unlimited credit",
     "private_commands": "<b>#PM_Commands</b>\n\n<b>📚 Commands:</b>\n✧ <code>/start</code>: Main menu\n\nHelp is available only inside groups.",
-    "group_panel": "<b>⚙️ Group Panel</b>\n\nSend <code>/settings</code> in the group to configure locks, permissions, and roles.",
+    "group_panel": "<b>⚙️ Group Panel</b>\n\nSend <code>/settings</code> in the group to configure locks, permissions, and roles.\n\nRepeat is a now-playing control for the current bot session, not a persistent group setting.",
     "sudo_panel": "<b>👤 Sudo Panel</b>\n\n▪️ Manage credits and monitor installations.",
     "owner_panel": "<b>👑 Owner Panel</b>\n\n▪️ Manage sudos and track finances.",
     "dev_panel": "<b>🔧 Developer Panel</b>\n\n▪️ Master control, broadcasts, and system config.",
@@ -90,7 +90,7 @@
   },
   "help_content": {
     "promote_demote": "▪️ <code>AddOwnerM</code>\n▪️ <code>AddDeputyM</code>\n▪️ <code>PromoteM</code>",
-    "play_commands": "<b>🎧 Playback Commands</b>\n• play song name\n• play direct link\n• play by replying to media\n• Stop Play\n• stopmusic\n• Tv Play\n\nType: play song name or play direct link",
+    "play_commands": "<b>🎧 Playback Commands</b>\n• play song name\n• play direct link\n• play by replying to media\n• Stop Play\n• stopmusic\n• Tv Play\n\nType: play song name or play direct link\nUse the now-playing buttons to toggle repeat for the current bot session.",
     "general_commands": "▪️ <code>/start</code>\n▪️ <code>Help</code>\n▪️ <code>Settings</code>\n▪️ <code>Ping</code>",
     "manager_commands": "▪️ <code>AddMusic</code>\n▪️ <code>ChargeMusic 100+</code>\n▪️ <code>Unlimit</code>",
     "call_commands": "▪️ <code>StartCall</code>\n▪️ <code>EndCall</code>\n▪️ <code>GetCallLink</code>\n▪️ <code>Call message active/inactive</code>\n▪️ <code>Reset stats call daily/monthly</code>"

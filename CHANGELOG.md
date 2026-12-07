@@ -1,5 +1,27 @@
 # Changelog
 
+## [Unreleased] - 2026-12-07
+
+### Fixed
+- Preserve executable Git modes and LF line endings for Linux installer and management entry points.
+- Align integration tests with scoped scheduler IDs, encrypted helper sessions, callback dispatch, localization, and real Kurigram message filters without relying on external search services.
+- Fall back to the original trusted media when FFmpeg cannot be launched; cover the failure with a regression test.
+- Clarify in-session repeat behavior in English and Persian help.
+
+- Correct Favorites, Player Owner contact, and helper health labels to match runtime actions.
+- Strengthen handler, authorization, scheduler, and billing transaction tests; isolate shared test state and verify actual registrations.
+- Require unique PostgreSQL advisory lock ownership tokens and instance-scoped lock identities; invalidate potentially locked connections on errors.
+- Use one configured distributed lock backend per instance; Redis outages fail closed instead of switching to an independent lock authority. Drain old workers before changing backend or deploying the new advisory lock identity.
+
+- Always validate explicit test database URLs, including with TEST_MODE=1.
+- Exclude credentials and runtime state from Docker build context; remove default Compose database password and public database/Redis port mappings. Container runtime remains unverified.
+
+### CI and documentation
+- Rename the public repository to Telegram Voice Streamer; retain existing runtime instance IDs, Redis namespaces and database identities. Replace unsupported marketing claims and static statistics with live GitHub badges and accurate validation boundaries.
+- Replace the static success badge with live workflow badges and upload JUnit reports even after test failures. Run the full suite by default in nightly CI.
+- Remove unsupported enterprise-grade claims and accurately identify Fernet authenticated encryption.
+
+
 ## [Unreleased] - 2026-07-18
 
 ### Fixed

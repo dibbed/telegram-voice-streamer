@@ -39,8 +39,13 @@ def test_vote_skip_not_read_in_playback_runtime():
 
 
 def test_pb_repeat_uses_in_memory_repeat_state():
+    from app.services.playback_callback_dispatcher import PlaybackCallbackAction, parse_playback_callback
+    from app.utils.ui import CB
+
+    parsed = parse_playback_callback(CB["PB_REPEAT_TOGGLE"])
+    assert parsed is not None and parsed.action is PlaybackCallbackAction.REPEAT
     source = Path("app/handlers/callbacks.py").read_text(encoding="utf-8")
-    assert "pb:repeat" in source or "PB_REPEAT_TOGGLE" in source
+    assert "PlaybackCallbackAction.REPEAT: _pb_action_repeat" in source
     assert "set_repeat_state" in source
     assert "get_repeat_state" in source
 

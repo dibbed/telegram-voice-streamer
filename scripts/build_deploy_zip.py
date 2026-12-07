@@ -88,6 +88,7 @@ EXCLUDED_FILE_GLOBS: tuple[str, ...] = (
     "trace.zip",
     "*.trace.zip",
     "tg-vc-player-saas.zip",
+    "telegram-voice-streamer.zip",
     "fix_tests.py",
     "fix_tests_*.py",
     "patch_script.py",

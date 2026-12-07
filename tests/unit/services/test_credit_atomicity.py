@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -24,27 +24,33 @@ class TestCreditLockContract:
              patch.object(cs_mod, "release_lock", new_callable=AsyncMock, return_value=True) as mock_rel, \
              patch.object(cs_mod, "async_session") as mock_ss, \
              patch.object(cs_mod, "invalidate_credit", new_callable=AsyncMock), \
-             patch.object(cs_mod, "set_credit_cached", new_callable=AsyncMock):
+             patch.object(cs_mod, "set_credit_cached", new_callable=AsyncMock), \
+             patch.object(cs_mod, "_clear_expired_pending_marker", new_callable=AsyncMock), \
+             patch.object(cs_mod, "track_event", new_callable=AsyncMock):
 
             mock_session = AsyncMock()
             mock_session.__aenter__ = AsyncMock(return_value=mock_session)
             mock_session.__aexit__ = AsyncMock(return_value=False)
-            mock_session.begin = AsyncMock(return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock(return_value=False)))
-            mock_result = AsyncMock()
-            mock_result.scalar_one_or_none = AsyncMock(return_value=None)
+            mock_session.begin = MagicMock(return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock(return_value=False)))
+            mock_result = MagicMock()
+            mock_result.scalar_one_or_none.return_value = None
             mock_session.execute = AsyncMock(return_value=mock_result)
-            mock_session.add = AsyncMock()
+            mock_session.add = MagicMock()
             mock_session.flush = AsyncMock()
             mock_session.refresh = AsyncMock()
             mock_ss.return_value = mock_session
 
             from app.services.credit_service import CreditService
-            try:
-                await CreditService.charge(-999, "group", 5, operated_by=123456789)
-            except Exception:
-                pass
-            mock_acq.assert_called_once()
-            mock_rel.assert_called_once()
+            from app.config.settings import settings
+            from app.utils.redis_keys import credit_lock_key
+            credit = await CreditService.charge(-999, "group", 5, operated_by=settings.DEVELOPER_ID)
+            assert credit.credit_days == 5
+            assert credit.total_charged == 5
+            assert mock_session.add.call_count == 2  # credit and audit history
+            mock_session.flush.assert_awaited_once()
+            mock_session.refresh.assert_awaited_once_with(credit)
+            mock_acq.assert_awaited_once()
+            mock_rel.assert_awaited_once_with(credit_lock_key(-999, "group"), "tok")
 
     async def test_deduct_acquires_lock(self):
         """CreditService.deduct must acquire lock."""

@@ -9,7 +9,7 @@
 >
 > ## Context
 
-You are a senior backend engineer working in the repository `tg-vc-player-saas` (Python 3.12, kurigram Pyrogram fork, PyTgCalls, PostgreSQL 16, Redis 7). The specification for Multi-Helper CLI is at `docs/spec_multi_helper_cli.md`. Your task is to implement it.
+You are a senior backend engineer working in the repository `telegram-voice-streamer` (Python 3.12, kurigram Pyrogram fork, PyTgCalls, PostgreSQL 16, Redis 7). The specification for Multi-Helper CLI is at `docs/spec_multi_helper_cli.md`. Your task is to implement it.
 
 ---
 

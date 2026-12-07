@@ -158,7 +158,7 @@ async def test_banall_add_valid_user_id_uses_message_text():
             "app.handlers.dev_banall_panel.global_ban_repo.add_global_ban",
             AsyncMock(return_value=(SimpleNamespace(user_id=555001), True)),
         ),
-        patch("app.handlers.dev_banall_panel.asyncio.create_task") as task_mock,
+        patch("app.handlers.dev_banall_panel.create_logged_task", side_effect=lambda coro, **kwargs: coro.close()) as task_mock,
         patch("app.handlers.dev_banall_panel._send_done", AsyncMock()) as done_mock,
     ):
         await handler(client, query)

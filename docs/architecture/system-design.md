@@ -246,7 +246,7 @@ flowchart LR
    - **Settings Cache:** `settings:{chat_id}` (TTL 300s).
    - **Credit Cache:** `credit:{chat_id}` (TTL 300s).
    - **User Roles Cache:** `role:{user_id}` (TTL 600s).
-   - **Distributed Locks:** Redis `SET key value NX PX <milliseconds>`. If Redis is temporarily unreachable, transparently falls back to PostgreSQL advisory locks (`pg_advisory_xact_lock`).
+   - **Distributed Locks:** Redis `SET key value NX PX <milliseconds>` by default, or an explicitly configured PostgreSQL advisory lock authority. Redis outages fail closed; automatic switching is prohibited.
    - **Interactive Wizards:** Transient state storage for broadcast wizards, helper OTP logins, and panel pagination.
 
 ---

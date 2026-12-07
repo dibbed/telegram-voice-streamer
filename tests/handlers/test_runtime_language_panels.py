@@ -81,11 +81,11 @@ async def test_help_center_uses_runtime_en_language():
         query = SimpleNamespace(
             from_user=SimpleNamespace(id=settings.DEVELOPER_ID),
             message=SimpleNamespace(
-                chat=SimpleNamespace(id=100, type=SimpleNamespace(value="private")),
+                chat=SimpleNamespace(id=-100, type=SimpleNamespace(value="supergroup")),
                 edit_text=AsyncMock(),
             ),
             answer=AsyncMock(),
-            data=CB["HELP_HOME"],
+            data=f"{CB['HELP_HOME']}:U{settings.DEVELOPER_ID}",
         )
         with patch("app.handlers.help_center._get_role", AsyncMock(return_value="regular")):
             await handler(SimpleNamespace(), query)
@@ -94,7 +94,7 @@ async def test_help_center_uses_runtime_en_language():
 
     rendered = query.message.edit_text.await_args.args[0]
     assert "Help" in rendered
-    assert "Select" in rendered
+    assert "select" in rendered.lower()
 
 
 @pytest.mark.asyncio

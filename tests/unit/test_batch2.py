@@ -212,16 +212,16 @@ async def g30_engine():
 
 
 @pytest.mark.asyncio
-class TestG30AdvisoryLockFallback:
+class TestG30AdvisoryLockBackend:
     @pytest.fixture(autouse=True)
     def _skip_if_not_postgres(self):
         if not os.environ.get("DATABASE_URL", "").startswith("postgresql"):
-            pytest.skip("pg_advisory_lock fallback tests require PostgreSQL")
+            pytest.skip("pg_advisory_lock backend tests require PostgreSQL")
 
-    async def test_redis_fail_triggers_advisory_lock(self, g30_engine):
-        """When Redis connection fails, acquire_lock should fallback to
-        pg_advisory_lock."""
+    async def test_explicit_advisory_lock_backend(self, g30_engine, monkeypatch):
+        """The explicit PostgreSQL backend never switches to Redis."""
         import app.utils.cache as cache_mod
+        monkeypatch.setattr(cache_mod.settings, "DISTRIBUTED_LOCK_BACKEND", "postgresql")
 
         engine_mod = sys.modules["app.database.engine"]
         original_engine = engine_mod.engine
@@ -246,9 +246,10 @@ class TestG30AdvisoryLockFallback:
             cache_mod._redis = original_redis
             engine_mod.engine = original_engine
 
-    async def test_advisory_unlock_called(self, g30_engine):
+    async def test_advisory_unlock_called(self, g30_engine, monkeypatch):
         """release_lock with pgadv: token must call pg_advisory_unlock."""
         import app.utils.cache as cache_mod
+        monkeypatch.setattr(cache_mod.settings, "DISTRIBUTED_LOCK_BACKEND", "postgresql")
 
         engine_mod = sys.modules["app.database.engine"]
         original_engine = engine_mod.engine

@@ -1,3 +1,6 @@
+# Local development only; native systemd deployment is documented separately.
+# Set a unique URL-safe POSTGRES_PASSWORD before starting. Existing databases
+# retain their original password; changing this value does not rotate it.
 version: "3.9"
 
 services:
@@ -5,12 +8,10 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: botuser
-      POSTGRES_PASSWORD: StrongPassword123
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a unique URL-safe POSTGRES_PASSWORD}
       POSTGRES_DB: musicbot_db
     volumes:
       - pgdata:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U botuser -d musicbot_db"]
       interval: 5s
@@ -19,8 +20,6 @@ services:
 
   redis:
     image: redis:7-alpine
-    ports:
-      - "6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -35,18 +34,32 @@ services:
       - app/config.env
     environment:
       # Override for Docker networking (services talk via container names)
-      DATABASE_URL: postgresql+asyncpg://botuser:StrongPassword123@postgres:5432/musicbot_db
+      DATABASE_URL: postgresql+asyncpg://botuser:${POSTGRES_PASSWORD:?Set a unique URL-safe POSTGRES_PASSWORD}@postgres:5432/musicbot_db
       REDIS_URL: redis://redis:6379/0
+      INSTANCE_ROOT: /workspace
+      INSTANCE_DATA_DIR: /workspace/var
+      DOWNLOADS_PATH: /workspace/var/downloads
+      SESSION_PATH: /workspace/var/sessions
+      LOG_FILE: /workspace/var/logs/bot.log
+      MEDIA_CACHE_PATH: /workspace/var/cache
+      TEMP_PATH: /workspace/var/tmp
+      BACKUP_DIR: /workspace/var/backups
+      RUNTIME_PATH: /workspace/var/run
+      PID_FILE: /workspace/var/run/musicbot.pid
+      LOCK_FILE: /workspace/var/run/musicbot.lock
+      BOT_RELOAD_SENTINEL_PATH: /workspace/var/run/reload.request
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
     volumes:
-      - ./app/downloads:/workspace/app/downloads
-      - ./app/sessions:/workspace/app/sessions
-      - ./app/logs:/workspace/app/logs
+      - botdata:/workspace/var
+      - ./app/downloads:/workspace/var/downloads
+      - ./app/sessions:/workspace/var/sessions
+      - ./app/logs:/workspace/var/logs
     restart: unless-stopped
 
 volumes:
   pgdata:
+  botdata:

@@ -121,7 +121,7 @@ async def test_begin_broadcast_wizard_calls_safe_stop_listening():
     ):
         await broadcast_wizard.begin_broadcast_wizard(client, query)
 
-    client.stop_listening.assert_awaited_once_with(chat_id=100)
+    client.stop_listening.assert_awaited_once_with(chat_id=100, user_id=settings.DEVELOPER_ID)
     raw = fake_redis.store.get(bcw_state_key(settings.DEVELOPER_ID))
     assert raw is not None
     state = json.loads(raw)
@@ -150,7 +150,7 @@ async def test_helper_proxy_start_calls_safe_stop_listening():
     ):
         await handler(client, query)
 
-    client.stop_listening.assert_awaited_once_with(chat_id=100)
+    client.stop_listening.assert_awaited_once_with(chat_id=100, user_id=settings.DEVELOPER_ID)
     raw = fake_redis.store.get(helper_proxy_state_key(settings.DEVELOPER_ID))
     assert raw is not None
     state = json.loads(raw)

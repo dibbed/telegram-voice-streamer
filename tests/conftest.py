@@ -105,11 +105,12 @@ else:
         os.environ["TEST_MODE"] = "1"
         _TEST_MODE = True
         os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///./.pytest-test-mode.db"
-    else:
-        _assert_safe_test_database_url(
-            requested_url,
-            allow_external=_ALLOW_EXTERNAL_TEST_DB,
-        )
+# Always enforce this guard, including when TEST_MODE=1 was passed with
+# an explicit DATABASE_URL. TEST_MODE is not permission to access PostgreSQL.
+_assert_safe_test_database_url(
+    os.environ["DATABASE_URL"],
+    allow_external=_ALLOW_EXTERNAL_TEST_DB,
+)
 
 _USE_LOCAL_SQLITE = os.environ["DATABASE_URL"].startswith("sqlite+aiosqlite://")
 _USE_FAKE_REDIS = _TEST_MODE or not _env_true("ALLOW_EXTERNAL_REDIS")

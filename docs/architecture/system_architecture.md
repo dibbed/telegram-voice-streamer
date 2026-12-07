@@ -251,7 +251,7 @@ Cache/lock implementation in `app/utils/cache.py` consumes registry keys and exp
 - typed cache helpers
 - broadcast progress state management
 - distributed lock acquire/release with Lua-guarded token semantics
-- Postgres advisory lock fallback when Redis is unavailable
+- Explicit PostgreSQL advisory lock backend (one authority per instance; Redis outages fail closed)
 
 Critical operational usage validated in services/handlers:
 - install locks (`install_lock_key`)

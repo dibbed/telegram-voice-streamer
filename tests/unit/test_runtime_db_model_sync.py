@@ -306,6 +306,22 @@ def test_test_config_rejects_musicbot_dev() -> None:
         )
 
 
+@pytest.mark.parametrize("test_mode,allow_external", [("1", "0"), ("1", "1"), ("0", "1")])
+def test_test_bootstrap_rejects_production_database_before_connect(test_mode, allow_external):
+    import os
+    import subprocess
+
+    env = dict(os.environ, TEST_MODE=test_mode, ALLOW_EXTERNAL_TEST_DB=allow_external,
+               DATABASE_URL="postgresql+asyncpg://dummy:dummy@127.0.0.1:1/musicbot_dev",
+               REDIS_URL="redis://127.0.0.1:6379/15")
+    result = subprocess.run(
+        [sys.executable, "-c", "import runpy; runpy.run_path('tests/conftest.py')"],
+        cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode != 0
+    assert "blocked PostgreSQL database" in result.stderr
+
+
 @pytest.mark.asyncio
 async def test_advisory_lock_fallback_skips_non_postgresql(monkeypatch) -> None:
     import app.utils.cache as cache_mod

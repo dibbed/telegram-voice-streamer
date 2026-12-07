@@ -14,7 +14,7 @@ from app.database.schema_readiness import (
     ensure_database_schema_ready,
     fetch_alembic_current_revision,
     should_use_create_all,
-    test_mode_enabled,
+    test_mode_enabled as _test_mode_enabled,
     validate_alembic_revision_at_head,
 )
 
@@ -170,9 +170,9 @@ async def test_fetch_alembic_current_revision_none_when_table_missing():
 
 def test_is_test_mode_enabled(monkeypatch):
     monkeypatch.setenv("TEST_MODE", "1")
-    assert test_mode_enabled()
+    assert _test_mode_enabled()
     monkeypatch.setenv("TEST_MODE", "false")
-    assert not test_mode_enabled()
+    assert not _test_mode_enabled()
 
 
 def test_error_message_constant():

@@ -252,7 +252,7 @@ def _is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
 
 async def _fetch_redirect_location(url: str) -> str | None:
     timeout = aiohttp.ClientTimeout(total=5)
-    headers = {"User-Agent": "tg-vc-player-saas/ssrf-check"}
+    headers = {"User-Agent": "telegram-voice-streamer/ssrf-check"}
     connector = aiohttp.TCPConnector(resolver=_SafeAiohttpResolver(), ttl_dns_cache=0)
     try:
         async with aiohttp.ClientSession(

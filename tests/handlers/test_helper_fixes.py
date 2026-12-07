@@ -115,9 +115,14 @@ async def test_health_watchdog_uses_get_me():
 
     with (
         patch("app.scheduler.HelperPoolService") as mock_svc,
-        patch("app.scheduler.async_session"),
+        patch("app.scheduler.async_session") as mock_session_factory,
         patch("app.scheduler.settings") as mock_settings,
     ):
+        from unittest.mock import MagicMock
+        session = AsyncMock()
+        session.begin = MagicMock(return_value=AsyncMock())
+        mock_session_factory.return_value.__aenter__.return_value = session
+        mock_svc.quarantine_helper = AsyncMock()
         mock_settings.API_ID = 12345
         mock_settings.API_HASH = "test_hash"
         mock_svc.get_all_helpers = AsyncMock(return_value=[mock_helper])
@@ -132,6 +137,8 @@ async def test_health_watchdog_uses_get_me():
         with patch("pyrogram.Client", return_value=mock_client_instance):
             await helper_health_watchdog()
             mock_client_instance.get_me.assert_awaited_once()
+            session.execute.assert_awaited_once()
+            mock_svc.quarantine_helper.assert_not_awaited()
 
 
 @pytest.mark.asyncio

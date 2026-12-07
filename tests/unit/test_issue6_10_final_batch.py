@@ -147,20 +147,22 @@ def test_next_recurring_run_skips_expired_occurrences() -> None:
     )
 
 
-def test_schedule_broadcast_job_uses_stable_ids_and_replace_existing(monkeypatch) -> None:
+@pytest.mark.parametrize("instance_id", ["musicbot-a", "musicbot-b"])
+def test_schedule_broadcast_job_uses_stable_ids_and_replace_existing(monkeypatch, instance_id) -> None:
     import app.scheduler as scheduler_mod
 
     fake_scheduler = SimpleNamespace(add_job=MagicMock())
     monkeypatch.setattr(scheduler_mod, "scheduler", fake_scheduler)
+    monkeypatch.setattr(scheduler_mod.settings, "INSTANCE_ID", instance_id)
 
     now = datetime(2026, 5, 29, 12, 0, tzinfo=timezone.utc)
     bc = SimpleNamespace(id=12, run_at=now - timedelta(hours=1), interval_hours=None)
 
     job_id = scheduler_mod.schedule_broadcast_job(SimpleNamespace(), bc, now=now)
 
-    assert job_id == "test:bc_sched_12"
+    assert job_id == f"{instance_id}:bc_sched_12"
     kwargs = fake_scheduler.add_job.call_args.kwargs
-    assert kwargs["id"] == "test:bc_sched_12"
+    assert kwargs["id"] == f"{instance_id}:bc_sched_12"
     assert kwargs["replace_existing"] is True
     assert kwargs["run_date"] == now
 

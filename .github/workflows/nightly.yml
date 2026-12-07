@@ -9,12 +9,15 @@ on:
       test_suite:
         description: 'Test suite to execute'
         required: true
-        default: 'integration'
+        default: 'all'
         type: choice
         options:
           - 'integration'
           - 'handlers'
           - 'all'
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -24,6 +27,7 @@ jobs:
   heavy-tests:
     name: Heavy Tests (Python 3.12)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -61,14 +65,22 @@ jobs:
           INSTANCE_ID: 'nightly-ci'
           PYTHONPATH: '.'
         run: |
-          SUITE="${{ github.event.inputs.test_suite || 'integration' }}"
+          SUITE="${{ github.event.inputs.test_suite || 'all' }}"
           if [ "$SUITE" = "integration" ]; then
             echo "Running integration test suite..."
-            pytest tests/integration/ -v
+            python -m pytest tests/integration/ -v --junitxml=reports/nightly.xml
           elif [ "$SUITE" = "handlers" ]; then
             echo "Running handlers test suite..."
-            pytest tests/handlers/ -v
+            python -m pytest tests/handlers/ -v --junitxml=reports/nightly.xml
           else
             echo "Running full test suite..."
-            pytest -v
+            python -m pytest -v --junitxml=reports/nightly.xml
           fi
+
+      - name: Upload nightly test report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-nightly
+          path: reports/nightly.xml
+          if-no-files-found: warn

@@ -114,7 +114,7 @@ class MediaService:
                     async with session.get(
                         safe_url,
                         allow_redirects=False,
-                        headers={"User-Agent": "tg-vc-player-saas/fast-creat"},
+                        headers={"User-Agent": "telegram-voice-streamer/fast-creat"},
                     ) as response:
                         if response.status != 200:
                             return None

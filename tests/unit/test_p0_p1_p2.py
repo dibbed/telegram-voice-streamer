@@ -323,6 +323,23 @@ class TestTranscodePool:
             Path(src).unlink(missing_ok=True)
 
     @pytest.mark.asyncio
+    async def test_pre_transcode_missing_executable_falls_back(self, tmp_path, monkeypatch):
+        from app.config.settings import settings
+        from app.services.transcode_pool import pre_transcode
+
+        downloads = tmp_path / "downloads"
+        downloads.mkdir()
+        monkeypatch.setattr(settings, "DOWNLOADS_PATH", str(downloads))
+        monkeypatch.setattr(settings, "MEDIA_CACHE_PATH", str(tmp_path / "cache"))
+        source = downloads / "source.opus"
+        source.write_bytes(b"audio")
+        with patch("asyncio.create_subprocess_exec", AsyncMock(side_effect=FileNotFoundError("ffmpeg"))) as spawn:
+            assert await pre_transcode(str(source), "audio") == str(source)
+        spawn.assert_awaited_once()
+        assert source.read_bytes() == b"audio"
+        assert not source.with_suffix(".tc.ogg").exists()
+
+    @pytest.mark.asyncio
     async def test_pre_transcode_timeout_fallback(self, tmp_path, monkeypatch):
         from app.config.settings import settings
         from app.services.transcode_pool import pre_transcode

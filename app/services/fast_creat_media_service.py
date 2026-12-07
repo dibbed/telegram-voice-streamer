@@ -214,7 +214,7 @@ async def _call_provider(provider: str, token: str, params: dict[str, str]) -> d
                 _FAST_CREAT_ENDPOINTS[provider],
                 params=request_params,
                 allow_redirects=False,
-                headers={"User-Agent": "tg-vc-player-saas/fast-creat"},
+                headers={"User-Agent": "telegram-voice-streamer/fast-creat"},
             ) as response:
                 if response.status == 401:
                     raise FastCreatMediaError("invalid_token")
@@ -274,7 +274,7 @@ async def _spotify_oembed_title(url: str) -> str | None:
                 "https://open.spotify.com/oembed",
                 params={"url": url},
                 allow_redirects=False,
-                headers={"User-Agent": "tg-vc-player-saas/spotify-metadata"},
+                headers={"User-Agent": "telegram-voice-streamer/spotify-metadata"},
             ) as response:
                 if response.status != 200:
                     return None

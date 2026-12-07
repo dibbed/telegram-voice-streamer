@@ -151,13 +151,15 @@ async def test_tv_radio_sat_success_has_navigation(handler_name: str, cb_data: s
 
     with (
         patch("app.handlers.tv_radio._load_json", return_value=asset_data),
+        patch("app.handlers.tv_radio.validate_safe_url_with_redirects", AsyncMock(return_value=asset_data[0]["url"])),
         patch("app.handlers.tv_radio.authorize_playback_action", AsyncMock(return_value=True)),
         patch("app.handlers.tv_radio.deny_free_mode_media", AsyncMock(return_value=False)),
-        patch("app.handlers.tv_radio.CallService.join_voice_chat", AsyncMock(return_value=True)),
+        patch("app.handlers.tv_radio.CallService.join_voice_chat", AsyncMock(return_value=True)) as join,
         patch("app.handlers.tv_radio.CallService.get_repeat_state", return_value=False),
     ):
         await handler(SimpleNamespace(), query)
 
+    join.assert_awaited_once()
     assert query.answer.await_count == 1
     assert query.message.edit_text.await_count == 1
     kb = query.message.edit_text.call_args.kwargs["reply_markup"]
@@ -225,7 +227,7 @@ async def test_broadcast_confirm_scheduled_and_recurring_end_with_nav(state: dic
     assert query.answer.await_count == 1
     assert query.message.edit_text.await_count >= 1
     scheduler_add_job.assert_called()
-    assert scheduler_add_job.call_args.kwargs["id"].startswith(scheduler_id)
+    assert scheduler_add_job.call_args.kwargs["id"].startswith(f"{settings.INSTANCE_ID}:{scheduler_id}")
     kb = query.message.edit_text.call_args.kwargs["reply_markup"]
     cbs = _kb_callbacks(kb)
     assert f"{CB['WZ_BACK_PREFIX']}dev_broadcast" in cbs
