@@ -336,3 +336,29 @@ async def test_watchdog_uses_owned_helper_not_global_voice(monkeypatch):
 async def test_stale_recovery_state_not_deleted_by_age():
     from app.services.watchdog import cleanup_stale_playback_states
     assert await cleanup_stale_playback_states() == 0
+
+@pytest.mark.asyncio
+async def test_health_returns_unavailable_when_not_ready_or_lease_lost():
+    from app.runtime.http_endpoints import OperationalEndpoints
+    guard = SimpleNamespace(lease_lost=False)
+    endpoints = OperationalEndpoints(settings, runtime_guard=guard)
+    writer = SimpleNamespace(write=MagicMock(), drain=AsyncMock(), close=MagicMock(), wait_closed=AsyncMock())
+    await endpoints._handle_health(None, writer)
+    assert writer.write.call_args.args[0].startswith(b"HTTP/1.1 503")
+    endpoints.ready = True
+    guard.lease_lost = True
+    await endpoints._handle_health(None, writer)
+    assert b'"status":"not_ready"' in writer.write.call_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_metrics_expose_pending_queue_ack_count_without_chat_identifiers(monkeypatch):
+    from app.runtime.http_endpoints import OperationalEndpoints
+    from app.services import call_service as cs
+    monkeypatch.setattr(cs, "_active_calls", {-991234567: {"pending_queue_ack": 3}})
+    endpoints = OperationalEndpoints(settings)
+    writer = SimpleNamespace(write=MagicMock(), drain=AsyncMock(), close=MagicMock(), wait_closed=AsyncMock())
+    await endpoints._handle_metrics(None, writer)
+    response = writer.write.call_args.args[0]
+    assert b"musicbot_queue_ack_pending" in response
+    assert b"-991234567" not in response

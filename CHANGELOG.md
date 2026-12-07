@@ -2,6 +2,10 @@
 
 ## Reliability audit (unreleased)
 
+- Preserve queued tracks until transport acceptance and atomic database acknowledgment; distinguish permanent source rejection from transient recovery failures.
+- Avoid age-based FFmpeg termination and stale playback-state deletion; add helper-aware orphan checks, readiness and metrics.
+- Add isolated worker crash and backup/restore probes plus repeated bounded workloads.
+
 - Serialize queue mutations and local playback transitions; harden helper lifecycle and atomic FFmpeg output.
 - Detect runtime lease failures and preserve seek anchors across normal shutdown and recovery.
 - Reject failed manual database backups and restore SQL errors; require stopped service for migration.

@@ -123,6 +123,8 @@ async def _run_bot(
                 "Failed to schedule playback recovery — voice features may be degraded"
             )
 
+    endpoints.ready = True
+
     # Graceful shutdown handler
     stop_event = asyncio.Event()
 
@@ -168,6 +170,7 @@ async def _run_bot(
     await stop_event.wait()
 
     # Cleanup
+    endpoints.ready = False
     logger.info("Shutting down...")
     from app.scheduler import scheduler
 
@@ -201,7 +204,7 @@ async def _run_bot(
 
 async def main() -> None:
     runtime_guard = InstanceRuntimeGuard(settings)
-    endpoints = OperationalEndpoints(settings)
+    endpoints = OperationalEndpoints(settings, runtime_guard=runtime_guard)
     runtime_guard.prepare_directories()
     runtime_guard.acquire_file_lock()
     try:

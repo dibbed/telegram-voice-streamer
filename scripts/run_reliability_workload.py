@@ -54,7 +54,7 @@ def summary(values: list[float]) -> dict:
     }
 
 
-async def run(chats: int, tracks: int, transcodes: int, media_root: Path) -> dict:
+async def run(chats: int, tracks: int, transcodes: int, media_root: Path, *, started_at: float = STARTED) -> dict:
     import psutil
     from sqlalchemy import text
     from app.config.settings import settings
@@ -70,7 +70,7 @@ async def run(chats: int, tracks: int, transcodes: int, media_root: Path) -> dic
         assert (await conn.execute(text("SELECT 1"))).scalar_one() == 1
     redis = await cache.get_redis()
     assert await redis.ping()
-    startup_ms = (time.perf_counter() - STARTED) * 1000
+    startup_ms = (time.perf_counter() - started_at) * 1000
     chat_ids = [-990000000 - n for n in range(chats)]
     # Only IDs reserved by this harness; never flush an entire DB.
     for chat_id in chat_ids:
@@ -229,17 +229,44 @@ async def run(chats: int, tracks: int, transcodes: int, media_root: Path) -> dic
     }
 
 
+async def repeated(chats: int, tracks: int, transcodes: int, rounds: int, root: Path) -> dict:
+    import gc
+    import psutil
+    process = psutil.Process()
+    results, rss = [], []
+    for index in range(rounds):
+        media = root / str(index)
+        media.mkdir()
+        result = await run(chats, tracks, transcodes, media, started_at=time.perf_counter())
+        assert result["remaining_child_count"] == 0
+        results.append(result)
+        gc.collect()
+        rss.append(round(process.memory_info().rss / 1048576, 3))
+    return {
+        "scenario": "repeated synthetic workload in one Python process",
+        "telegram_connected": False,
+        "rounds": results,
+        "post_gc_rss_mib": rss,
+        "rss_delta_first_to_last_mib": round(rss[-1] - rss[0], 3),
+        "limitations": "Short bounded repeated workload; each readiness time measures a warm round, not process startup. Not a long-duration leak test or live streaming soak.",
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chats", type=int, default=8, choices=range(1, 17))
     parser.add_argument("--tracks", type=int, default=12, choices=range(2, 25))
     parser.add_argument("--transcodes", type=int, default=8, choices=range(1, 17))
+    parser.add_argument("--rounds", type=int, default=1, choices=range(1, 11))
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     checked_environment()
     with tempfile.TemporaryDirectory(prefix="streamer-audit-") as directory:
-        result = asyncio.run(run(args.chats, args.tracks, args.transcodes, Path(directory)))
-    assert result["remaining_child_count"] == 0
+        if args.rounds == 1:
+            result = asyncio.run(run(args.chats, args.tracks, args.transcodes, Path(directory)))
+            assert result["remaining_child_count"] == 0
+        else:
+            result = asyncio.run(repeated(args.chats, args.tracks, args.transcodes, args.rounds, Path(directory)))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result, indent=2))
