@@ -246,6 +246,30 @@ class TestG30AdvisoryLockBackend:
             cache_mod._redis = original_redis
             engine_mod.engine = original_engine
 
+    async def test_advisory_lock_contention_and_stale_token(self, g30_engine, monkeypatch):
+        import asyncio
+        from app.utils import cache
+
+        monkeypatch.setattr(sys.modules["app.database.engine"], "engine", g30_engine)
+        monkeypatch.setattr(cache.settings, "DISTRIBUTED_LOCK_BACKEND", "postgresql")
+        key = "postgres-contention"
+        tokens = await asyncio.gather(*(cache.acquire_lock(key) for _ in range(8)))
+        owners = [token for token in tokens if token is not None]
+        try:
+            assert len(owners) == 1
+            old = owners[0]
+            assert await cache.release_lock(key, old)
+            new = await cache.acquire_lock(key)
+            assert new and new != old
+            owners.append(new)
+            assert not await cache.release_lock(key, old)
+            assert not await cache.release_lock("other-key", new)
+            assert await cache.acquire_lock(key) is None
+            assert await cache.release_lock(key, new)
+        finally:
+            for token in owners:
+                await cache.release_lock(key, token)
+
     async def test_advisory_unlock_called(self, g30_engine, monkeypatch):
         """release_lock with pgadv: token must call pg_advisory_unlock."""
         import app.utils.cache as cache_mod

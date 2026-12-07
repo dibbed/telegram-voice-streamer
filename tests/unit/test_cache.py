@@ -24,6 +24,41 @@ class TestCache:
         assert token2 is not None
         await release_lock("test_lock_key", token2)
 
+    async def test_concurrent_lock_ownership_and_stale_release(self, redis_conn):
+        import asyncio
+        from app.utils.redis_keys import lock_key
+
+        key = "test:contended-lock"
+        tokens = await asyncio.gather(*(acquire_lock(key, ttl_ms=5000) for _ in range(24)))
+        owners = [token for token in tokens if token is not None]
+        assert len(owners) == 1
+        old = owners[0]
+        assert await release_lock(key, old)
+        new = await acquire_lock(key, ttl_ms=5000)
+        assert new and new != old
+        assert not await release_lock(key, old)
+        assert await redis_conn.get(lock_key(key)) == new
+        assert await release_lock(key, new)
+
+    async def test_expired_lock_cannot_delete_replacement(self, redis_conn):
+        import asyncio
+        from app.utils.redis_keys import lock_key
+
+        key = "test:expired-lock"
+        old = await acquire_lock(key, ttl_ms=50)
+        assert old
+        for _ in range(100):
+            if await redis_conn.get(lock_key(key)) is None:
+                break
+            await asyncio.sleep(0.02)
+        else:
+            pytest.fail("Lock did not expire")
+        replacement = await acquire_lock(key, ttl_ms=5000)
+        assert replacement and replacement != old
+        assert not await release_lock(key, old)
+        assert await redis_conn.get(lock_key(key)) == replacement
+        assert await release_lock(key, replacement)
+
     async def test_cache_set_get(self, redis_conn):
         await redis_conn.set("test:key", "hello", ex=60)
         val = await redis_conn.get("test:key")
