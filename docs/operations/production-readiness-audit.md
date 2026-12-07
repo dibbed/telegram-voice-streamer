@@ -94,3 +94,10 @@ The reliability update remains alpha; release 0.1.1 includes the reviewed fixes,
 - The native installer rejects upgrades of an active unit. The disposable native validation workflow exercises setup, upgrade and same-schema source rollback without starting Telegram. A schema-changing rollback needs its own backup restore rehearsal.
 - The short soak smoke emits incremental evidence. For an explicitly provisioned disposable loopback test environment, `python scripts/run_reliability_soak.py --seconds 86400 --interval 5 --output reports/soak-24h.jsonl` performs a 24-hour synthetic soak (259200 seconds for 72 hours). Set the audit environment required by the script; never use production resources. Only a final completed record proves the duration actually ran.
 - Health and metrics probes use disposable services. External alerting still needs operator configuration (private endpoints, scrape and alert routing); no production alert delivery is assumed.
+
+### Follow-up regression fixes
+
+- HTTP health and metrics handlers consume bounded request headers before closing the TCP connection. This addresses the Linux connection-reset failure observed in the real-service workflow.
+- Repeat and stream-end processing use a single serialized transition. A failed repeat attempt retains the waiting queue rather than silently advancing it.
+- Shared helper ownership cannot be bypassed by a fallback voice engine or a cached unclaimed engine. Normal release requires both verified voice-call shutdown and client disconnection. PyTgCalls 3.x uses its public calls property and leave_call API; an uncertain result retains ownership.
+- These checks are offline and do not establish end-to-end live Telegram fencing. All participating voice deployments must share one durable, private Redis authority; independently operated services that do not participate are outside this guarantee. Crash recovery intentionally prioritizes retaining queued work over an unprovable exactly-once external media side effect.

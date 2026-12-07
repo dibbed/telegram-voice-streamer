@@ -127,6 +127,11 @@ async def _resolve_call_py(
     resolved = await HelperPyTgCallsPool.get_for_chat(chat_id, helper_id=helper_id)
     if resolved is not None:
         return resolved
+    from app.config.settings import settings
+    if settings.HELPER_COORDINATION_REDIS_URL:
+        # A caller-supplied engine cannot establish ownership in the shared
+        # authority. Never bypass a failed/missing helper claim.
+        return None
     if fallback is not None and not call_py_is_bot_session(fallback):
         return fallback
     return None

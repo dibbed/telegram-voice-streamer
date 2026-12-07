@@ -109,3 +109,30 @@ async def test_failed_ownership_verification_does_not_expose_client(monkeypatch)
     monkeypatch.setattr(pool, "_POOL", {1: runtime})
     monkeypatch.setattr(pool.HelperPyTgCallsPool, "get_for_helper", AsyncMock(return_value=None))
     assert await pool.HelperPyTgCallsPool.get_client_for_helper(1) is None
+
+@pytest.mark.asyncio
+async def test_shared_ownership_cannot_fall_back_to_unverified_voice(monkeypatch):
+    from app.config.settings import settings
+    from app.services.call_service import _resolve_call_py
+    from app.services.helper_pytgcalls_pool import HelperPyTgCallsPool
+
+    monkeypatch.setattr(HelperPyTgCallsPool, "get_for_chat", AsyncMock(return_value=None))
+    fallback = SimpleNamespace()
+    monkeypatch.setattr(settings, "HELPER_COORDINATION_REDIS_URL", "")
+    assert await _resolve_call_py(-991, fallback=fallback) is fallback
+    monkeypatch.setattr(settings, "HELPER_COORDINATION_REDIS_URL", "redis://127.0.0.1:6379/15")
+    assert await _resolve_call_py(-991, fallback=fallback) is None
+
+
+@pytest.mark.asyncio
+async def test_cached_voice_requires_shared_claim_when_enabled(monkeypatch):
+    from app.config.settings import settings
+    from app.services import helper_pytgcalls_pool as pool
+    from weakref import WeakValueDictionary
+
+    monkeypatch.setattr(settings, "HELPER_COORDINATION_REDIS_URL", "redis://127.0.0.1:6379/15")
+    monkeypatch.setattr(pool, "_POOL", {1: pool._HelperRuntime(1, object(), object())})
+    monkeypatch.setattr(pool, "_HELPER_START_LOCKS", WeakValueDictionary())
+    monkeypatch.setattr(pool, "_POOL_CLOSING", False)
+    monkeypatch.setattr(pool, "_PYTGCALLS_AVAILABLE", True)
+    assert await pool.HelperPyTgCallsPool.get_for_helper(1) is None

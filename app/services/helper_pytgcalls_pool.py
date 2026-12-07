@@ -168,6 +168,9 @@ class HelperPyTgCallsPool:
                 return None
             runtime = _POOL.get(helper_id)
             if runtime is not None:
+                if settings.HELPER_COORDINATION_REDIS_URL and runtime.account_lease is None:
+                    logger.error("Shared helper ownership required but missing")
+                    return None
                 if runtime.account_lease is not None and not await runtime.account_lease.verify():
                     logger.error("Shared helper ownership could not be verified")
                     return None
