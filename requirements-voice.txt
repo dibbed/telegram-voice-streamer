@@ -1,0 +1,6 @@
+# Released wheels matching the voice stack exercised in CI.
+# Do not install the py-tgcalls[pyrogram] extra: it pulls a competing fork.
+Kurigram==2.2.28
+py-tgcalls==3.0.1
+ntgcalls==3.0.7
+# Pyromod 3.1.6 must be installed separately with --no-deps; see docs/PYPI.md.

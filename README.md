@@ -60,6 +60,10 @@ Use the [native deployment guide](docs/deployment/server_native_deployment.md) f
 
 **Upgrade warning:** stop/drain all workers of an instance before deploying the new advisory-lock identity or changing `DISTRIBUTED_LOCK_BACKEND`. Redis outages now fail closed rather than switching lock authorities. Keep Redis available even in explicitly configured PostgreSQL lock mode.
 
+## Python package
+
+See [PyPI package installation](docs/PYPI.md) for the application package, explicit configuration, migration and runtime CLI. The native installer remains the documented deployment path.
+
 ## Development and testing
 
 Python 3.11 and 3.12 are CI targets. The native installer uses its own supported Python and voice dependencies. Install FFmpeg, Opus, compiler prerequisites, and the project's Python dependencies in a dedicated environment.

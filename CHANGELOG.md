@@ -18,6 +18,8 @@
 
 - Update aiohttp, cryptography and python-dotenv to versions covering the open Dependabot advisories; use one canonical runtime requirements manifest.
 
+- Prepare an alpha PyPI distribution with explicit runtime CLI, wheel/sdist validation and manual OIDC publication. Pyromod retains its documented no-deps installation requirement.
+
 ### CI and documentation
 - Rename the public repository to Telegram Voice Streamer; retain existing runtime instance IDs, Redis namespaces and database identities. Replace unsupported marketing claims and static statistics with live GitHub badges and accurate validation boundaries.
 - Replace the static success badge with live workflow badges and upload JUnit reports even after test failures. Run the full suite by default in nightly CI.
