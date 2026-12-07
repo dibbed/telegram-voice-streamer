@@ -106,6 +106,8 @@ async def _seek_loop(chat_id: int) -> None:
             from app.services.call_service import _active_calls, _playback_position_seconds
 
             if chat_id in _active_calls:
+                if _active_calls[chat_id].get("pending_queue_ack") is not None:
+                    continue  # never write new seek into the preceding track's row
                 pos = _playback_position_seconds(chat_id)
                 duration = int(_active_calls[chat_id].get("duration_seconds") or 0)
                 if duration > 0:

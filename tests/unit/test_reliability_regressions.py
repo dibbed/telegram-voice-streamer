@@ -318,3 +318,21 @@ async def test_pending_queue_ack_does_not_consume_successor(monkeypatch):
 def test_permanent_source_classification_without_network(source, permanent):
     from app.utils.media_sources import is_permanently_invalid_playback_source
     assert is_permanently_invalid_playback_source(source) is permanent
+
+@pytest.mark.asyncio
+async def test_watchdog_uses_owned_helper_not_global_voice(monkeypatch):
+    from app.services import watchdog
+    from app.services.helper_pytgcalls_pool import HelperPyTgCallsPool
+    chat = -990100012
+    active = {chat: {"helper_id": 11, "source": "synthetic"}}
+    monkeypatch.setattr(watchdog, "_active_calls", active)
+    monkeypatch.setattr(HelperPyTgCallsPool, "peek_runtime",
+                        lambda _: SimpleNamespace(call_py=SimpleNamespace(active_calls={chat: True})))
+    assert await watchdog.cleanup_orphan_calls(SimpleNamespace(active_calls={})) == 0
+    assert chat in active
+
+
+@pytest.mark.asyncio
+async def test_stale_recovery_state_not_deleted_by_age():
+    from app.services.watchdog import cleanup_stale_playback_states
+    assert await cleanup_stale_playback_states() == 0

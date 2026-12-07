@@ -3,21 +3,22 @@
 Detects and cleans up:
 - Orphan voice calls (in-memory state but no active pytgcalls session)
 - Zombie FFmpeg processes (registered but process exited)
-- Stale playback_states rows with no matching in-memory call
+- Retained recovery state for disconnected calls
 - Helper accounts stuck in cooldown past their cooldown_until
 
 All functions are safe to call from the scheduler or manually.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from datetime import datetime, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 from app.database.engine import async_session
-from app.database.models import HelperAccount, PlaybackState
+from app.database.models import HelperAccount
 from app.services.call_service import _active_calls, _ffmpeg_processes
 from app.utils.i18n import t
 
@@ -25,32 +26,67 @@ logger = logging.getLogger(__name__)
 
 
 async def cleanup_orphan_calls(call_py) -> int:
-    """Detect in-memory active calls that have no live pytgcalls session
-    and remove them.  Returns count of orphans cleaned."""
-    cleaned = 0
-    for chat_id in list(_active_calls.keys()):
-        is_alive = False
-        try:
-            active = getattr(call_py, "active_calls", None)
-            if active is not None:
-                is_alive = chat_id in active
-            else:
-                is_alive = True
-        except Exception:
-            is_alive = True
+    """Observe the assigned helper, not a global/bot voice client.
 
-        if not is_alive:
-            _active_calls.pop(chat_id, None)
-            proc = _ffmpeg_processes.pop(chat_id, None)
-            if proc is not None:
-                try:
-                    proc.kill()
-                except (ProcessLookupError, OSError):
-                    pass
+    Unknown probe results are not evidence of disconnection. Preserve the
+    persisted playback row and release local resources only for confirmed
+    missing calls. Rejoining is a separate recovery operation.
+    """
+    from app.services.call_service import _transition_owners
+    from app.services.helper_pytgcalls_pool import HelperPyTgCallsPool
+
+    cleaned = 0
+    for chat_id, snapshot in list(_active_calls.items()):
+        if chat_id in _transition_owners:
+            continue
+        helper_id = snapshot.get("helper_id")
+        runtime = HelperPyTgCallsPool.peek_runtime(int(helper_id)) if helper_id is not None else None
+        voice = runtime.call_py if runtime is not None else call_py if helper_id is None else None
+        if voice is None:
+            continue  # no authoritative transport observation
+        try:
+            active = getattr(voice, "active_calls", None)
+            if active is None:
+                calls = getattr(getattr(voice, "_binding", None), "calls", None)
+                if not callable(calls):
+                    continue
+                active = await asyncio.wait_for(calls(), timeout=5)
+            if chat_id in active:
+                continue
+        except Exception:
+            continue
+        if await _retire_orphan(None, chat_id, snapshot):
             cleaned += 1
-            logger.info("Cleaned orphan call state for chat %s", chat_id)
 
     return cleaned
+
+
+from app.services.call_service import _serialize_transition
+
+
+@_serialize_transition()
+async def _retire_orphan(_call_py, chat_id: int, snapshot: dict) -> bool:
+    from app.services.call_service import _cancel_prefetch
+    from app.services.helper_pool_service import HelperPoolService
+    from app.services.seek_tracker import stop_seek_tracker
+    from app.services.transcode_pool import _kill_and_reap
+
+    if _active_calls.get(chat_id) is not snapshot:
+        return False
+    helper_id = snapshot.get("helper_id")
+    if helper_id is not None:
+        try:
+            await HelperPoolService.release_helper_reservation(int(helper_id))
+        except Exception:
+            return False
+    _active_calls.pop(chat_id, None)
+    stop_seek_tracker(chat_id)
+    _cancel_prefetch(chat_id)
+    proc = _ffmpeg_processes.pop(chat_id, None)
+    if proc is not None:
+        await _kill_and_reap(proc)
+    logger.info("Retired orphan call state for chat %s; persisted recovery state retained", chat_id)
+    return True
 
 
 async def cleanup_zombie_ffmpeg() -> int:
@@ -76,35 +112,12 @@ async def cleanup_zombie_ffmpeg() -> int:
 
 
 async def cleanup_stale_playback_states() -> int:
-    """Remove playback_states rows for chats that have no in-memory
-    active call (e.g. after a crash recovery that didn't resume them)."""
-    active_chat_ids = set(_active_calls.keys())
-    removed = 0
+    """Retain recoverable state until explicit stop or deterministic rejection.
 
-    async with async_session() as session:
-        stmt = select(PlaybackState)
-        result = await session.execute(stmt)
-        states = list(result.scalars().all())
-
-    stale_ids = [s.chat_id for s in states if s.chat_id not in active_chat_ids]
-    if not stale_ids:
-        return 0
-
-    cutoff = datetime.now(timezone.utc).timestamp() - 3600
-    for s in states:
-        if s.chat_id in active_chat_ids:
-            continue
-        if s.last_update_at and s.last_update_at.timestamp() < cutoff:
-            async with async_session() as session:
-                async with session.begin():
-                    await session.execute(
-                        delete(PlaybackState).where(PlaybackState.chat_id == s.chat_id)
-                    )
-            removed += 1
-
-    if removed:
-        logger.info("Cleaned %d stale playback_states rows", removed)
-    return removed
+    An old timestamp is not evidence that a session was intentionally stopped.
+    Keep the historical return contract (number of deleted rows).
+    """
+    return 0
 
 
 async def restore_cooled_down_helpers() -> int:

@@ -103,6 +103,11 @@ def register_stream_end_handler(call_py: Any) -> None:
         if chat_id is None:
             return
         try:
+            active = CallService.get_active_calls().get(chat_id)
+            if active and active.get("helper_id") is not None:
+                runtime = HelperPyTgCallsPool.peek_runtime(int(active["helper_id"]))
+                if runtime is None or runtime.call_py is not call_py:
+                    return
             if CallService.get_repeat_state(chat_id):
                 active = CallService.get_active_calls().get(chat_id)
                 if active:
@@ -190,6 +195,11 @@ class HelperPyTgCallsPool:
                     await HelperPyTgCallsPool.stop_helper(helper_id)
             finally:
                 _POOL_CLOSING = False
+
+    @staticmethod
+    def peek_runtime(helper_id: int) -> _HelperRuntime | None:
+        """Observe the current runtime without starting a Telegram client."""
+        return _POOL.get(helper_id)
 
     @staticmethod
     def active_helper_ids() -> list[int]:

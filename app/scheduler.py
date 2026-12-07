@@ -621,25 +621,9 @@ async def gc_and_memory_check() -> None:
                 except Exception:
                     pass
 
-        killed = 0
-        current_process = psutil.Process(os.getpid())
-        for proc in current_process.children(recursive=True):
-            try:
-                name = proc.name()
-                if name in ("ffmpeg", "ffprobe"):
-                    age = time.time() - proc.create_time()
-                    if age > 1800:
-                        proc.kill()
-                        killed += 1
-                        logger.warning(
-                            "Killed zombie {} (pid={}, age={:.0f}s)",
-                            name, proc.pid, age,
-                        )
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                pass
-
-        if killed:
-            logger.info("Killed {} zombie ffmpeg/ffprobe processes", killed)
+        # Process age is not proof of an orphan: a legitimate live stream
+        # can run for hours. Only explicitly tracked children are cleaned by
+        # the watchdog; native children are handled by the service cgroup.
 
         from app.services.watchdog import run_full_watchdog
         await run_full_watchdog(_call_py, _bot)

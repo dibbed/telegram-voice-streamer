@@ -108,6 +108,14 @@ async def schedule_recovery(call_py) -> None:
     _recovery_task = create_logged_task(_run_recovery(call_py), name="playback_recovery")
 
 
+async def stop_recovery() -> None:
+    global _recovery_task
+    task, _recovery_task = _recovery_task, None
+    if task is not None and not task.done():
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 async def _run_recovery(call_py) -> None:
     from app.services import CallService
 

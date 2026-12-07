@@ -175,6 +175,9 @@ async def _run_bot(
         scheduler.shutdown(wait=False)
         logger.info("Scheduler stopped")
 
+    from app.services.recovery_service import stop_recovery
+    await stop_recovery()
+
     # Persist active call states before stopping so recovery can resume them
     from app.services.call_service import _active_calls
     from app.services.seek_tracker import flush_and_stop_active_trackers

@@ -191,7 +191,7 @@ class TestPrefetch:
             patch("app.services.transcode_pool.pre_transcode",
                   return_value=str(transcode_result)) as mock_tc,
         ):
-            mock_pr.get_queue = AsyncMock(return_value=[item0, item1])
+            mock_pr.get_queue = AsyncMock(return_value=[item1])
             await _prefetch_next(777)
             assert 777 in _prefetch_cache
             assert _prefetch_cache[777]["path"] == str(transcode_result.resolve())
@@ -216,7 +216,7 @@ class TestPrefetch:
             patch("app.services.transcode_pool.pre_transcode",
                   new_callable=AsyncMock) as mock_tc,
         ):
-            mock_pr.get_queue = AsyncMock(return_value=[item0, item1])
+            mock_pr.get_queue = AsyncMock(return_value=[item1])
             await _prefetch_next(778)
             assert 778 not in _prefetch_cache
             mock_tc.assert_not_awaited()
