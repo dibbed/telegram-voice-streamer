@@ -20,7 +20,7 @@ def _version() -> str:
     try:
         return importlib.metadata.version(DIST_NAME)
     except importlib.metadata.PackageNotFoundError:
-        return "0.1.0 (source checkout)"
+        return "0.1.1 (source checkout)"
 
 
 def _fernet_key() -> str:
