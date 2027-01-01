@@ -180,4 +180,11 @@ See [test isolation and safety](docs/TESTING_AND_SAFETY.md) before running tests
 
 Use only accounts and media you are authorized to access or redistribute. This project is not affiliated with Telegram.
 
-Maintained by [Ali Khalili (@dibbed)](https://github.com/dibbed) · [MIT License](LICENSE)
+Maintained by **Ali Khalili (Dibbed / ItsDibbed)**.
+
+- [Official website and profile](https://dibbed.github.io/about/)
+- [GitHub profile](https://github.com/dibbed)
+- [LinkedIn](https://www.linkedin.com/in/itsdibbed/)
+- [Telegram](https://t.me/dibbed)
+
+[MIT License](LICENSE)
